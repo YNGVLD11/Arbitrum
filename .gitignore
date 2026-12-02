@@ -1,0 +1,40 @@
+# Временные файлы Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Среда разработки
+.venv/
+venv/
+ENV/
+.idea/
+.vscode/
+
+# Сборка PyInstaller
+build/
+build_temp/
+dist/
+dist_temp/
+*.spec.bak
+
+# Локальная база, подписи и рабочие данные (персональные данные!)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+signature.png
+*.log
+logs/
+
+# Архивы, готовые сборки и презентации в корне
+*.zip
+*.rar
+*.7z
+*.exe
+*.msi
+
+# Временные файлы ОС
+*.tmp
+Thumbs.db
+Desktop.ini

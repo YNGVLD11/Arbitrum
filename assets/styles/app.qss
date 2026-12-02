@@ -1,0 +1,1212 @@
+/* =============================================================================
+   Arbitrum — единый файл стилей приложения
+   -----------------------------------------------------------------------------
+   Все цвета, радиусы, отступы и размеры шрифтов задаются токенами с префиксом «@».
+   Значения токенов подставляет ui/themes.py (палитра выбранной темы + метрики).
+   Тема меняет ТОЛЬКО цвета: геометрия (радиусы, отступы, высоты) общая для всех
+   тем, поэтому виджеты не должны задавать отступы и скругления в коде.
+   ============================================================================= */
+
+/* ---------------------------------------------------------------- базовое -- */
+
+QMainWindow {
+    background: transparent;
+    color: @text;
+    font-family: @font_family;
+    font-size: @fs_base;
+}
+
+QDialog {
+    background-color: @dialog_bg;
+    color: @text;
+    font-family: @font_family;
+    font-size: @fs_base;
+}
+
+QWidget {
+    font-family: @font_family;
+    font-size: @fs_base;
+    color: @text;
+}
+
+/* ------------------------------------------------------------ контейнеры -- */
+
+QFrame#cardFrame {
+    background-color: @surface;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+}
+
+QFrame#dialogBottomBar {
+    background-color: @surface;
+    border: none;
+    border-top: @border_w solid @border;
+    border-radius: 0px;
+}
+
+/* --------------------------------------------------------------- groupbox -- */
+
+QGroupBox {
+    background-color: @surface;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+    margin-top: @groupbox_margin_top;
+    padding-top: @groupbox_pad_top;
+    padding-bottom: @groupbox_pad_bottom;
+    padding-left: 0px;
+    padding-right: 0px;
+    font-weight: 600;
+    color: @accent_text;
+    font-size: @fs_base;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 0px;
+    padding: 0 @space_1 0 0;
+    background-color: transparent;
+    color: @accent_text;
+}
+
+/* --------------------------------------------------------------- splitter -- */
+
+QSplitter::handle:horizontal {
+    background-color: @divider;
+    margin: @splitter_margin;
+    border-radius: @radius_line;
+}
+
+QSplitter::handle:horizontal:hover {
+    background-color: @accent_hover;
+}
+
+/* ---------------------------------------------------------------- меню ----- */
+
+QMenu {
+    background-color: @surface;
+    color: @text;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @space_4;
+}
+
+QMenu::item {
+    padding: @pad_menu_item;
+    border-radius: @radius_sm;
+    color: @text;
+}
+
+QMenu::item:selected {
+    background-color: @surface_hover;
+    color: @text;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: @border_soft;
+    margin: @space_4 @space_4;
+}
+
+/* --------------------------------------------------------------- tooltip --- */
+
+QToolTip {
+    background-color: @tooltip_bg;
+    color: @tooltip_text;
+    border: @border_w solid @tooltip_border;
+    border-radius: @radius;
+    padding: @pad_tooltip;
+    font-size: @fs_sm;
+    font-weight: 500;
+}
+
+/* ---------------------------------------------------------------- кнопки --- */
+
+QPushButton,
+QPushButton#secondaryButton {
+    background-color: @btn_bg;
+    color: @text;
+    border: @border_w solid @btn_border;
+    border-radius: @radius;
+    padding: @pad_btn;
+    font-weight: 600;
+    min-height: @btn_min_h;
+    font-size: @fs_base;
+}
+
+QPushButton:hover,
+QPushButton#secondaryButton:hover {
+    background-color: @btn_bg_hover;
+    border-color: @btn_border_hover;
+}
+
+QPushButton:pressed,
+QPushButton#secondaryButton:pressed {
+    background-color: @btn_bg_pressed;
+}
+
+QPushButton:disabled,
+QPushButton#secondaryButton:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
+QPushButton#settingsButton {
+    background-color: @glass_strong;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+    padding: 0px;
+    font-size: @fs_icon_lg;
+    text-align: center;
+}
+
+QPushButton#settingsButton:hover {
+    background-color: @surface_hover;
+    border-color: @accent_hover;
+}
+
+QPushButton#primaryButton {
+    background-color: @accent;
+    color: @text_on_accent;
+    border: @border_w solid @accent_hover;
+    border-radius: @radius;
+    padding: @pad_btn_primary;
+    font-size: @fs_base;
+    font-weight: 600;
+    min-height: @btn_min_h;
+}
+
+QPushButton#primaryButton:hover {
+    background-color: @accent_hover;
+}
+
+QPushButton#primaryButton:pressed {
+    background-color: @accent_pressed;
+}
+
+QPushButton#mainBuildButton {
+    background-color: @surface;
+    color: @text;
+    border: @border_w solid @accent_outline;
+    border-radius: @radius;
+    padding: @pad_btn_large;
+    font-size: @fs_lg;
+    font-weight: 700;
+    min-height: @btn_min_h_large;
+}
+
+QPushButton#mainBuildButton:hover {
+    background-color: @accent_hover;
+    color: @text_on_accent;
+}
+
+QPushButton#mainBuildButton:pressed {
+    background-color: @accent_pressed;
+    color: @text_on_accent;
+}
+
+QPushButton#mainBuildButton:disabled {
+    background-color: @btn_bg_disabled;
+    border-color: @btn_bg_disabled;
+    color: @text_disabled;
+}
+
+QPushButton#dangerButton,
+QPushButton#rowDelBtn {
+    background-color: @danger_bg;
+    color: @danger_text;
+    border: @border_w solid @danger_border;
+    border-radius: @radius;
+    padding: @pad_btn_compact;
+}
+
+QPushButton#rowDelBtn {
+    padding: 0px;
+    min-height: 0px;
+}
+
+QPushButton#dangerButton:hover,
+QPushButton#rowDelBtn:hover {
+    background-color: @danger_bg_hover;
+    border-color: @danger_border_hover;
+}
+
+QPushButton#toolIconBtn,
+QPushButton#iconButton {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: 0px;
+    font-size: @fs_base;
+    font-weight: bold;
+    text-align: center;
+}
+
+QPushButton#toolIconBtn:hover,
+QPushButton#iconButton:hover {
+    background-color: @surface_hover;
+    border-color: @btn_border_hover;
+}
+
+QPushButton#previewNavBtn {
+    background-color: @btn_bg;
+    color: @text;
+    border: @border_w solid @btn_border;
+    border-radius: @radius;
+    padding: 0px;
+    font-size: @fs_lg;
+    font-weight: bold;
+    text-align: center;
+    min-width: @btn_nav_size;
+    min-height: @btn_nav_size;
+}
+
+QPushButton#previewNavBtn:hover {
+    background-color: @surface_hover;
+    border-color: @btn_border_hover;
+}
+
+/* ------------------------------------------------ переключатели и флажки --- */
+
+QRadioButton,
+QCheckBox {
+    color: @text;
+    font-size: @fs_base;
+    font-weight: 500;
+    spacing: @space_10;
+    background: transparent;
+    padding: @pad_checkbox;
+}
+
+QRadioButton::indicator,
+QCheckBox::indicator {
+    width: @indicator_size;
+    height: @indicator_size;
+    background: transparent;
+}
+
+QRadioButton::indicator:unchecked {
+    image: url("@icons_dir/radio_unchecked.png");
+}
+
+QRadioButton::indicator:checked {
+    image: url("@icons_dir/radio_checked_@theme.png");
+}
+
+QCheckBox::indicator:unchecked {
+    image: url("@icons_dir/checkbox_unchecked.png");
+}
+
+QCheckBox::indicator:checked {
+    image: url("@icons_dir/checkbox_checked_@theme.png");
+}
+
+/* ----------------------------------------------------------------- списки -- */
+
+QListWidget {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    outline: none;
+    padding: @space_4;
+}
+
+QListWidget::item {
+    background: transparent;
+    border: none;
+    padding: 0px;
+    margin: @list_item_margin;
+}
+
+QListWidget::item:selected {
+    background: transparent;
+    border: none;
+}
+
+QListWidget#regionsListWidget {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @space_4;
+    outline: none;
+}
+
+QListWidget#regionsListWidget::item {
+    padding: @pad_list_item;
+    border-radius: @radius;
+    color: @text_strong;
+    background: transparent;
+    margin: 1px 0px;
+}
+
+QListWidget#regionsListWidget::item:hover {
+    background-color: @surface_hover;
+    color: @text;
+}
+
+QListWidget#regionsListWidget::item:selected {
+    background-color: @selection_bg;
+    color: @selection_text;
+    font-weight: 600;
+}
+
+/* ------------------------------------------------------------ scroll area -- */
+
+QScrollArea {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QScrollArea > QWidget > QWidget {
+    background-color: @surface;
+}
+
+/* Предпросмотр документа */
+QScrollArea#previewScroll {
+    background-color: @surface_2;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QScrollArea#previewScroll > QWidget > QWidget {
+    background-color: @surface_2;
+}
+
+QLabel#previewPage {
+    background-color: @surface;
+    border: @border_w solid @border_hover;
+    border-radius: @radius_sm;
+}
+
+QLabel#previewPlaceholder {
+    color: @text_subtle;
+    font-size: @fs_lg;
+    font-weight: 500;
+    padding: @pad_placeholder;
+    background-color: @surface;
+    border: @dash_w dashed @border;
+    border-radius: @radius;
+}
+
+/* ------------------------------------------------------------- скроллбары -- */
+
+QScrollBar:vertical {
+    border: none;
+    background: @scrollbar_track;
+    width: @scrollbar_thickness;
+    border-radius: @radius_scrollbar;
+    margin: @space_2;
+}
+
+QScrollBar::handle:vertical {
+    background: @scrollbar_handle;
+    min-height: @scrollbar_min;
+    border-radius: @radius_scrollbar;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: @scrollbar_handle_hover;
+}
+
+QScrollBar:horizontal {
+    border: none;
+    background: @scrollbar_track;
+    height: @scrollbar_thickness;
+    border-radius: @radius_scrollbar;
+    margin: @space_2;
+}
+
+QScrollBar::handle:horizontal {
+    background: @scrollbar_handle;
+    min-width: @scrollbar_min;
+    border-radius: @radius_scrollbar;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: @scrollbar_handle_hover;
+}
+
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal {
+    width: 0px;
+}
+
+/* --------------------------------------------------------------- ввод ------ */
+
+QLineEdit,
+QTextEdit,
+QPlainTextEdit {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @pad_input;
+    color: @text;
+    font-size: @fs_base;
+    min-height: @input_min_h;
+}
+
+QTextEdit#agencyTextEdit {
+    min-height: @agency_edit_h;
+    max-height: @agency_edit_h;
+}
+
+QTextEdit:focus,
+QPlainTextEdit:focus,
+QLineEdit:focus {
+    border: @border_w solid @accent;
+    background-color: @surface;
+}
+
+QLineEdit#formLineEdit {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @pad_input_compact;
+    font-size: @fs_sm;
+    min-height: @input_min_h_compact;
+}
+
+QLineEdit#formLineEdit:focus {
+    border: @border_w solid @accent;
+    background-color: @surface_2;
+}
+
+/* ------------------------------------------------------------- типографика -- */
+
+/* Роли текста: виджеты задают только objectName, размеры и цвета — здесь. */
+QLabel#headerTitle,
+QLabel#dialogTitle {
+    font-size: @fs_lg;
+    font-weight: 700;
+    color: @text;
+}
+
+QLabel#subTitle,
+QLabel#hintLabel,
+QLabel#metaLabel {
+    font-size: @fs_sm;
+    color: @text_muted;
+}
+
+QLabel#metaLabel {
+    font-weight: 500;
+}
+
+QLabel#captionLabel {
+    font-size: @fs_xs;
+    color: @text_subtle;
+}
+
+QLabel#fieldLabel {
+    font-size: @fs_sm;
+    color: @text_muted;
+    font-weight: 600;
+}
+
+QLabel#valueLabel {
+    font-size: @fs_sm;
+    color: @text_nav;
+}
+
+QLabel#iconLabel {
+    font-size: @fs_icon_lg;
+}
+
+QLabel#iconLabelLarge {
+    font-size: @fs_icon_xl;
+}
+
+QLabel#sideFieldLabel {
+    font-size: @fs_sm;
+    color: @text_nav;
+    font-weight: 700;
+}
+
+QLabel#successHighlight {
+    color: @accent_ink;
+    font-weight: 600;
+    font-size: @fs_sm;
+}
+
+QLabel#formSectionHeader {
+    font-size: @fs_sm;
+    font-weight: 700;
+    color: @accent_text;
+    padding-top: @space_4;
+    padding-bottom: @space_2;
+}
+
+QLabel#parsingStatusLabel {
+    font-size: @fs_sm;
+    color: @accent_ink;
+    font-weight: 600;
+}
+
+/* Статусные сообщения: state задаётся в коде через setProperty + repolish. */
+QLabel#statusLabel {
+    font-size: @fs_sm;
+    color: @text_muted;
+}
+
+QLabel#statusLabel[state="info"],
+QLabel#statusLabel[state="busy"] {
+    color: @accent_ink;
+}
+
+QLabel#statusLabel[state="ok"] {
+    color: @success;
+    font-weight: 600;
+}
+
+QLabel#statusLabel[state="warn"] {
+    color: @warning;
+}
+
+QLabel#statusLabel[state="error"] {
+    color: @danger_text;
+}
+
+/* Разделитель */
+QFrame#hairline {
+    background-color: @border_soft;
+    border: none;
+    max-height: 1px;
+}
+
+/* Карточки списка файлов */
+QFrame#fileCard {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QFrame#fileCard:hover {
+    background-color: @surface_hover;
+    border-color: @border_hover;
+}
+
+QFrame#fileCard[state="selected"] {
+    background-color: @selection_bg;
+    border-color: @accent;
+}
+
+QLabel#fileBadge {
+    background-color: @badge_bg;
+    color: @badge_text;
+    font-weight: 700;
+    font-size: @fs_sm;
+    border-radius: @badge_radius;
+}
+
+QLabel#fileBadge[state="selected"] {
+    background-color: @badge_bg_selected;
+}
+
+QLabel#fileExtBadge {
+    font-weight: 700;
+    font-size: @fs_xs;
+    border-radius: @radius_sm;
+    padding: @pad_ext_badge;
+}
+
+QLabel#fileExtBadge[kind="pdf"] {
+    background-color: @danger_bg;
+    color: @danger_text;
+}
+
+QLabel#fileExtBadge[kind="doc"] {
+    background-color: @selection_bg;
+    color: @selection_text;
+}
+
+QLabel#fileExtBadge[kind="other"] {
+    background-color: @surface_hover2;
+    color: @text_muted;
+}
+
+QLabel#fileName {
+    font-weight: 600;
+    font-size: @fs_base;
+    color: @text;
+}
+
+QLabel#placeholderLabel {
+    color: @text_subtle;
+    font-size: @fs_base;
+    font-weight: 500;
+    background: transparent;
+    border: none;
+}
+
+QPushButton#rowIconBtn {
+    background: transparent;
+    border: none;
+    color: @text_muted;
+    font-weight: bold;
+    font-size: @fs_lg;
+    border-radius: @badge_radius;
+    padding: 0px;
+}
+
+QPushButton#rowIconBtn:hover {
+    background-color: @surface_hover2;
+    color: @accent_ink;
+}
+
+QPushButton#rowIconBtn[danger="true"] {
+    color: @text_subtle;
+    font-size: @fs_base;
+}
+
+QPushButton#rowIconBtn[danger="true"]:hover {
+    background-color: @danger_bg;
+    color: @danger_text;
+}
+
+/* Карточки событий КАД */
+QFrame#kadCard,
+QFrame#kadEventCard {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QFrame#kadCard:hover,
+QFrame#kadEventCard:hover {
+    border-color: @border_hover;
+}
+
+QFrame#kadEventCard[selected="true"] {
+    background-color: @surface;
+    border: @dash_w_hover solid @accent;
+}
+
+QFrame#kadEventCard[new="true"] {
+    border-color: @accent;
+}
+
+QPushButton#roundAccentButton {
+    background-color: @accent;
+    color: @text_on_accent;
+    border: none;
+    border-radius: @badge_radius;
+    font-size: @fs_xl;
+    font-weight: 800;
+    padding: 0px;
+}
+
+QPushButton#roundAccentButton:hover {
+    background-color: @accent_hover;
+}
+
+QLabel#kadBadge {
+    color: @selection_text;
+    font-size: @fs_xs;
+    font-weight: 700;
+    background: transparent;
+}
+
+/* Контейнер скрипта должника */
+QFrame#scriptContainer {
+    background-color: @selection_bg;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+}
+
+QPlainTextEdit#scriptOutput {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @pad_input;
+    font-size: @fs_sm;
+    color: @text;
+}
+
+/* Прозрачные контейнеры-обёртки */
+QStackedWidget#settingsStack,
+QScrollArea#formScrollArea,
+QScrollArea#agenciesScrollArea,
+QScrollArea#infoScrollArea,
+QScrollArea#transparentScroll,
+QWidget#previewPageContainer,
+QWidget#transparentPane {
+    background: transparent;
+    border: none;
+}
+
+/* Плашка ближайшего заседания */
+QPushButton#hearingBanner {
+    text-align: left;
+    padding: @pad_banner;
+    border-radius: @radius;
+    font-weight: 600;
+    background-color: @selection_bg;
+    color: @selection_text;
+    border: @border_w solid @border_accent;
+}
+
+QPushButton#hearingBanner:hover {
+    background-color: @selection_hover;
+}
+
+QLabel#errorBanner {
+    color: @danger_text;
+    background-color: @danger_bg;
+    padding: @pad_banner;
+    border-radius: @radius;
+    font-size: @fs_sm;
+}
+
+QLabel#emptyState {
+    padding: @pad_empty_state;
+    font-size: @fs_base;
+    color: @text_subtle;
+}
+
+/* Заголовки секций и счётчики */
+QLabel#cardTitle {
+    font-size: @fs_base;
+    font-weight: 700;
+    color: @text;
+}
+
+QLabel#countLabel {
+    font-size: @fs_sm;
+    color: @text_muted;
+    font-weight: 600;
+}
+
+QLabel#kartotekaInfoLabel {
+    font-size: @fs_base;
+    color: @text;
+}
+
+QPushButton#addCreditorBtn {
+    background-color: @btn_bg;
+    color: @text;
+    border: @border_w solid @btn_border;
+    border-radius: @radius;
+    padding: @pad_btn_compact;
+    font-weight: 600;
+    font-size: @fs_sm;
+}
+
+QPushButton#addCreditorBtn:hover {
+    background-color: @btn_bg_hover;
+    border-color: @btn_border_hover;
+}
+
+/* Вкладки-переключатели */
+QPushButton#tabButton {
+    background-color: @btn_bg;
+    color: @text_muted;
+    font-weight: 600;
+    font-size: @fs_sm;
+    border: @border_w solid transparent;
+    border-radius: @radius;
+    padding: 0 @space_10;
+}
+
+QPushButton#tabButton:hover {
+    background-color: @btn_bg_hover;
+    color: @text;
+}
+
+QPushButton#tabButton[active="true"] {
+    background-color: @accent;
+    color: @text_on_accent;
+    font-weight: 700;
+    border-color: @accent;
+}
+
+/* Компактная кнопка с иконкой внутри карточки */
+QPushButton#compactButton {
+    background-color: @surface;
+    color: @text_nav;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: 2px @space_10;
+    font-size: @fs_sm;
+    font-weight: 500;
+}
+
+QPushButton#compactButton:hover {
+    background-color: @surface_hover;
+    border-color: @border_hover;
+    color: @text;
+}
+
+QTextEdit#scriptTextEdit {
+    background: transparent;
+    border: none;
+    font-size: @fs_base;
+    color: @text;
+    padding: 0px;
+    margin: 0px;
+}
+
+/* Блок результата проверки (успех / предупреждение / ошибка) */
+QFrame#resultCard {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QFrame#resultCard[state="ok"] {
+    background-color: @success_bg;
+    border-color: @success_border;
+}
+
+QFrame#resultCard[state="warn"] {
+    background-color: @warning_bg;
+    border-color: @warning_border;
+}
+
+QFrame#resultCard[state="error"] {
+    background-color: @danger_bg;
+    border-color: @danger_border;
+}
+
+QLabel#resultTitle[state="ok"] {
+    color: @success;
+    font-weight: 700;
+    font-size: @fs_sm;
+}
+
+QLabel#resultTitle[state="warn"] {
+    color: @warning;
+    font-weight: 700;
+    font-size: @fs_sm;
+}
+
+QLabel#resultTitle[state="error"] {
+    color: @danger_text;
+    font-weight: 700;
+    font-size: @fs_sm;
+}
+
+QLabel#resultBody {
+    font-size: @fs_sm;
+    color: @text_muted;
+}
+
+
+/* ------------------------------------------------------------- сайдбар ---- */
+
+QFrame#sidebarFrame {
+    background-color: @sidebar_bg;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+}
+
+QLabel#sidebarTitle {
+    font-size: @fs_xl;
+    font-weight: 700;
+    color: @accent_text;
+}
+
+QLabel#sidebarSubtitle {
+    font-size: @fs_xs;
+    font-weight: 500;
+    color: @text_muted;
+}
+
+QFrame#sidebarDivider {
+    color: @border_accent;
+    background-color: @border_accent;
+    max-height: 1px;
+}
+
+QPushButton#sidebarNavButton {
+    background-color: transparent;
+    color: @text_nav;
+    border: @border_w solid transparent;
+    border-radius: @radius;
+    padding: @pad_nav;
+    font-size: @fs_sm;
+    font-weight: 600;
+    text-align: left;
+}
+
+QPushButton#sidebarNavButton:hover {
+    background-color: @surface_hover;
+    color: @accent_ink;
+    border-color: @border_accent;
+}
+
+QPushButton#sidebarNavButton[active="true"] {
+    background-color: @surface;
+    color: @text;
+    border: @border_w solid @accent_outline;
+    font-weight: 700;
+}
+
+QPushButton#sidebarSettingsButton {
+    background-color: @surface;
+    color: @text_nav;
+    border: @border_w solid @border_accent;
+    border-radius: @radius;
+    padding: @pad_btn_nav;
+    font-size: @fs_sm;
+    font-weight: 600;
+    text-align: left;
+}
+
+QPushButton#sidebarSettingsButton:hover {
+    background-color: @surface_hover;
+    color: @accent_ink;
+    border-color: @accent_hover;
+}
+
+QLabel#sidebarVersion {
+    font-size: @fs_xs;
+    color: @text_subtle;
+}
+
+/* ------------------------------------------------------- зона перетаскивания */
+
+QFrame#courtDropArea,
+QFrame#kartotekaDropArea {
+    background-color: @surface_soft;
+    border: @dash_w dashed @dash;
+    border-radius: @radius;
+}
+
+QFrame#courtDropArea:hover,
+QFrame#courtDropArea[dragOver="true"],
+QFrame#kartotekaDropArea:hover,
+QFrame#kartotekaDropArea[dragOver="true"] {
+    background-color: @surface_hover;
+    border: @dash_w_hover dashed @accent_hover;
+}
+
+QLabel#dropAreaText,
+QLabel#kartotekaDropAreaText {
+    color: @accent_ink;
+    font-size: @fs_sm;
+    font-weight: 600;
+}
+
+/* ----------------------------------------------------------- прогресс ------ */
+
+QProgressBar#parsingProgressBar {
+    background-color: @progress_track;
+    border-radius: @radius_progress;
+    border: none;
+}
+
+QProgressBar#parsingProgressBar::chunk {
+    background-color: @accent;
+    border-radius: @radius_progress;
+}
+
+QProgressBar {
+    background-color: @progress_track;
+    border: none;
+    border-radius: @radius_progress;
+    text-align: center;
+    color: @text;
+}
+
+QProgressBar::chunk {
+    background-color: @accent;
+    border-radius: @radius_progress;
+}
+
+/* --------------------------------------------------------------- таблицы --- */
+
+QTableWidget,
+QTableView {
+    background-color: @surface;
+    color: @text;
+    gridline-color: @border_soft;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    selection-background-color: @selection_bg;
+    selection-color: @selection_text;
+    outline: none;
+    font-size: @fs_base;
+}
+
+QTableWidget::item,
+QTableView::item {
+    padding: @pad_table_item;
+    border: none;
+    color: @text;
+    background-color: @surface;
+}
+
+QTableWidget::item:selected,
+QTableView::item:selected {
+    background-color: @selection_bg;
+    color: @selection_text;
+    border: none;
+    outline: none;
+}
+
+QTableWidget::item:hover,
+QTableView::item:hover {
+    background-color: @selection_hover;
+    color: @accent_ink;
+}
+
+QHeaderView::section {
+    background-color: @surface_2;
+    color: @text_muted;
+    font-weight: 600;
+    font-size: @fs_sm;
+    padding: @pad_table_item;
+    border: none;
+    border-bottom: @border_w solid @border;
+    border-right: @border_w solid @border_soft;
+}
+
+QTableCornerButton::section {
+    background-color: @surface_2;
+    border: none;
+    border-bottom: @border_w solid @border;
+    border-right: @border_w solid @border_soft;
+}
+
+/* --------------------------------------------------------------- combobox -- */
+
+QComboBox {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @pad_combo;
+    color: @text;
+    font-size: @fs_base;
+    min-height: @combo_min_h;
+}
+
+QComboBox:hover {
+    border: @border_w solid @border_hover;
+}
+
+QComboBox:focus {
+    border: @border_w solid @accent;
+}
+
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: @combo_dropdown_w;
+    border-left: none;
+    border-top-right-radius: @radius;
+    border-bottom-right-radius: @radius;
+}
+
+QComboBox::down-arrow {
+    image: url("@icons_dir/arrow_down_dark.png");
+    width: @icon_sm;
+    height: @icon_sm;
+}
+
+QComboBox QAbstractItemView {
+    background-color: @surface;
+    color: @text;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @space_4;
+    selection-background-color: @selection_bg;
+    selection-color: @selection_text;
+    outline: none;
+    font-size: @fs_base;
+}
+
+QComboBox QAbstractItemView::item {
+    padding: @pad_list_item;
+    border-radius: @radius_sm;
+    color: @text;
+    background: transparent;
+    min-height: @input_min_h;
+}
+
+QComboBox QAbstractItemView::item:hover {
+    background-color: @selection_hover;
+    color: @accent_ink;
+}
+
+QComboBox QAbstractItemView::item:selected {
+    background-color: @selection_bg;
+    color: @selection_text;
+    font-weight: 600;
+}
+
+/* ------------------------------------------------------- автодополнение ---- */
+
+QCompleter QAbstractItemView,
+QListView#completerPopup,
+QListView#debtorCompleterPopup {
+    background-color: @surface;
+    color: @text;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @space_4;
+    selection-background-color: @selection_bg;
+    selection-color: @selection_text;
+    outline: none;
+    font-size: @fs_sm;
+}
+
+QCompleter QAbstractItemView::item,
+QListView#completerPopup::item,
+QListView#debtorCompleterPopup::item {
+    padding: @pad_list_item;
+    border-radius: @radius_sm;
+    color: @text_strong;
+    background: transparent;
+}
+
+QCompleter QAbstractItemView::item:hover,
+QListView#completerPopup::item:hover,
+QListView#debtorCompleterPopup::item:hover {
+    background-color: @selection_hover;
+    color: @accent_ink;
+}
+
+QCompleter QAbstractItemView::item:selected,
+QListView#completerPopup::item:selected,
+QListView#debtorCompleterPopup::item:selected {
+    background-color: @selection_bg;
+    color: @selection_text;
+    font-weight: 600;
+}
+
+/* --------------------------------------------------- настройки: сайдбар --- */
+
+QFrame#settingsSidebar {
+    background-color: @surface_2;
+    border: none;
+    border-right: @border_w solid @border;
+}
+
+QPushButton#settingsNavButton {
+    background: transparent;
+    color: @text_muted;
+    border: none;
+    border-radius: @radius;
+    padding: @pad_nav;
+    text-align: left;
+    font-size: @fs_base;
+    font-weight: 500;
+}
+
+QPushButton#settingsNavButton:hover {
+    background-color: @surface_hover2;
+    color: @text;
+}
+
+QPushButton#settingsNavButton[active="true"] {
+    background-color: @selection_bg;
+    color: @selection_text;
+    font-weight: 700;
+}

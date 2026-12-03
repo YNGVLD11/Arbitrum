@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -7,6 +8,7 @@ from PySide6.QtWidgets import (
     QFrame, QMessageBox, QCompleter
 )
 from ui.inquiry_panel import HintLineEdit, CreditorRowWidget, _CompleterPopupFilter
+from ui.themes import repolish
 from core.court_parser import inflect_fio, to_nomn_fio
 
 
@@ -22,6 +24,7 @@ class DebtorEditDialog(QDialog):
         self.debtor_id = debtor_id
         self.initial_data = debtor_data or {}
         self.creditor_rows: list[CreditorRowWidget] = []
+        self._invalid_watchers: set[QWidget] = set()
 
         title = "Редактирование карточки должника" if debtor_id else "Добавление должника в картотеку"
         self.setWindowTitle(title)
@@ -37,10 +40,10 @@ class DebtorEditDialog(QDialog):
         main_layout.setContentsMargins(18, 16, 18, 16)
         main_layout.setSpacing(12)
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setObjectName("formScrollArea")
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setObjectName("formScrollArea")
 
         form_widget = QWidget()
         form_layout = QVBoxLayout(form_widget)
@@ -50,14 +53,14 @@ class DebtorEditDialog(QDialog):
         # Section 1: Суд и дело
         form_layout.addWidget(self._make_section_header("Дело и суд"))
         row_court = QHBoxLayout()
-        self.edit_case_no = self._make_input("Номер дела", "Номер арбитражного дела (например, А45-36757/2026)")
-        self.edit_dec_date = self._make_input("Дата решения суда", "Дата судебного акта / решения (ДД.ММ.ГГГГ)")
+        self.edit_case_no = self._make_input("Номер дела *", "Номер арбитражного дела (например, А45-36757/2026)")
+        self.edit_dec_date = self._make_input("Дата решения суда *", "Дата судебного акта / решения (ДД.ММ.ГГГГ)")
         self.edit_dec_date.setInputMask("99.99.9999;_")
         row_court.addWidget(self.edit_case_no, stretch=3)
         row_court.addWidget(self.edit_dec_date, stretch=2)
         form_layout.addLayout(row_court)
 
-        self.edit_court_name = self._make_input("Наименование арбитражного суда", "Наименование арбитражного суда")
+        self.edit_court_name = self._make_input("Наименование арбитражного суда *", "Наименование арбитражного суда")
         form_layout.addWidget(self.edit_court_name)
 
         self.edit_petition_date = self._make_input("Дата принятия заявления", "Дата принятия заявления к производству (ДД.ММ.ГГГГ)")
@@ -69,31 +72,31 @@ class DebtorEditDialog(QDialog):
         form_layout.addWidget(self._make_section_header("Данные должника"))
 
         row_debtor_fio = QHBoxLayout()
-        self.edit_debtor_fio = self._make_input("ФИО должника", "Фамилия Имя Отчество должника")
+        self.edit_debtor_fio = self._make_input("ФИО должника *", "Фамилия Имя Отчество должника")
         self.edit_debtor_fio.textChanged.connect(self._on_debtor_name_changed)
-        self.edit_debtor_fio_gen = self._make_input("ФИО должника в родительном падеже", "ФИО в родительном падеже (кого?)")
+        self.edit_debtor_fio_gen = self._make_input("ФИО должника в родительном падеже *", "ФИО в родительном падеже (кого?)")
         row_debtor_fio.addWidget(self.edit_debtor_fio)
         row_debtor_fio.addWidget(self.edit_debtor_fio_gen)
         form_layout.addLayout(row_debtor_fio)
 
         row_debtor_b = QHBoxLayout()
-        self.edit_debtor_birth = self._make_input("Дата рождения", "Дата рождения должника (ДД.ММ.ГГГГ)")
+        self.edit_debtor_birth = self._make_input("Дата рождения *", "Дата рождения должника (ДД.ММ.ГГГГ)")
         self.edit_debtor_birth.setInputMask("99.99.9999;_")
-        self.edit_debtor_place = self._make_input("Место рождения", "Место рождения должника")
+        self.edit_debtor_place = self._make_input("Место рождения *", "Место рождения должника")
         row_debtor_b.addWidget(self.edit_debtor_birth)
         row_debtor_b.addWidget(self.edit_debtor_place)
         form_layout.addLayout(row_debtor_b)
 
         row_debtor_ids = QHBoxLayout()
-        self.edit_debtor_snils = self._make_input("СНИЛС", "СНИЛС должника (000-000-000 00)")
+        self.edit_debtor_snils = self._make_input("СНИЛС *", "СНИЛС должника (000-000-000 00)")
         self.edit_debtor_snils.setInputMask("999-999-999 99;_")
-        self.edit_debtor_inn = self._make_input("ИНН", "ИНН должника (12 цифр)")
+        self.edit_debtor_inn = self._make_input("ИНН *", "ИНН должника (12 цифр)")
         self.edit_debtor_inn.setInputMask("999999999999;_")
         row_debtor_ids.addWidget(self.edit_debtor_snils)
         row_debtor_ids.addWidget(self.edit_debtor_inn)
         form_layout.addLayout(row_debtor_ids)
 
-        self.edit_debtor_addr = self._make_input("Адрес регистрации по месту жительства", "Адрес регистрации должника")
+        self.edit_debtor_addr = self._make_input("Адрес регистрации по месту жительства *", "Адрес регистрации должника")
         form_layout.addWidget(self.edit_debtor_addr)
 
         row_pass1 = QHBoxLayout()
@@ -132,7 +135,7 @@ class DebtorEditDialog(QDialog):
         emp_cont_layout.setSpacing(6)
 
         row_emp = QHBoxLayout()
-        self.edit_emp_name = self._make_input("Наименование работодателя", "Наименование работодателя (ООО, ПАО, ИП)")
+        self.edit_emp_name = self._make_input("Наименование работодателя *", "Наименование работодателя (ООО, ПАО, ИП)")
         self.edit_emp_inn = self._make_input("ИНН работодателя", "ИНН работодателя")
         self.edit_emp_inn.setFixedWidth(130)
         row_emp.addWidget(self.edit_emp_name, stretch=3)
@@ -189,9 +192,9 @@ class DebtorEditDialog(QDialog):
         spouse_cont_layout.setSpacing(6)
 
         row_sp_fio = QHBoxLayout()
-        self.edit_spouse_fio = self._make_input("ФИО супруга", "ФИО супруга")
+        self.edit_spouse_fio = self._make_input("ФИО супруга *", "ФИО супруга")
         self.edit_spouse_fio.textChanged.connect(self._on_spouse_name_changed)
-        self.edit_spouse_fio_instr = self._make_input("ФИО супруга в творительном падеже", "ФИО супруга в творительном падеже")
+        self.edit_spouse_fio_instr = self._make_input("ФИО супруга в творительном падеже *", "ФИО супруга в творительном падеже")
         row_sp_fio.addWidget(self.edit_spouse_fio)
         row_sp_fio.addWidget(self.edit_spouse_fio_instr)
         spouse_cont_layout.addLayout(row_sp_fio)
@@ -221,8 +224,8 @@ class DebtorEditDialog(QDialog):
         form_layout.addWidget(self.spouse_container)
         self.spouse_container.setEnabled(False)
 
-        scroll.setWidget(form_widget)
-        main_layout.addWidget(scroll, stretch=1)
+        self.scroll.setWidget(form_widget)
+        main_layout.addWidget(self.scroll, stretch=1)
 
         # Bottom Buttons: Сохранить и Отмена
         btn_bar = QHBoxLayout()
@@ -233,7 +236,7 @@ class DebtorEditDialog(QDialog):
         btn_bar.addWidget(self.btn_cancel)
 
         self.btn_save = QPushButton("Сохранить в картотеку")
-        self.btn_save.setObjectName("mainBuildButton")
+        self.btn_save.setObjectName("primaryButton")
         self.btn_save.clicked.connect(self._save_and_accept)
         btn_bar.addWidget(self.btn_save)
 
@@ -295,9 +298,16 @@ class DebtorEditDialog(QDialog):
 
     def _on_spouse_status_changed(self, btn_id: int):
         self.spouse_container.setEnabled(btn_id in (1, 2))
+        if btn_id == 0:
+            # «Не состоит в браке»: поля супруга больше не обязательны
+            self._clear_invalid(self.edit_spouse_fio)
+            self._clear_invalid(self.edit_spouse_fio_instr)
 
     def _on_employed_toggled(self, checked: bool):
         self.employer_container.setEnabled(checked)
+        if not checked:
+            # Должник не трудоустроен: работодатель больше не обязателен
+            self._clear_invalid(self.edit_emp_name)
 
     def _add_creditor_row(self, name: str = "", address: str = "", inn: str = ""):
         if isinstance(name, bool):
@@ -430,10 +440,98 @@ class DebtorEditDialog(QDialog):
             "marriage_date": self.edit_marriage_date.text().strip(),
         }
 
+    # --------------------------------------------------------------- #
+    # Валидация обязательных полей
+    # --------------------------------------------------------------- #
+
+    def _required_fields(self) -> list:
+        """Обязательные поля карточки: [(виджет, название, ожидаемое число цифр)].
+
+        ``None`` вместо числа цифр означает, что достаточно непустой строки.
+        Условно обязательные поля (работодатель, супруг) попадают в список
+        только когда их раздел активен.
+        """
+        fields = [
+            (self.edit_case_no, "Номер дела", None),
+            (self.edit_dec_date, "Дата решения суда", 8),
+            (self.edit_court_name, "Наименование арбитражного суда", None),
+            (self.edit_debtor_fio, "ФИО должника", None),
+            (self.edit_debtor_fio_gen, "ФИО должника в родительном падеже", None),
+            (self.edit_debtor_birth, "Дата рождения", 8),
+            (self.edit_debtor_place, "Место рождения", None),
+            (self.edit_debtor_snils, "СНИЛС", 11),
+            (self.edit_debtor_inn, "ИНН", 12),
+            (self.edit_debtor_addr, "Адрес регистрации по месту жительства", None),
+        ]
+        if self.cb_employed.isChecked():
+            fields.append((self.edit_emp_name, "Наименование работодателя", None))
+        if self.rb_married.isChecked() or self.rb_divorced.isChecked():
+            fields.append((self.edit_spouse_fio, "ФИО супруга", None))
+            fields.append((self.edit_spouse_fio_instr, "ФИО супруга в творительном падеже", None))
+        return fields
+
+    def _mark_invalid(self, widget):
+        """Подсвечивает поле как незаполненное и подключает сторож ввода.
+
+        Сторож однократно (без дублирования сигналов) подключается к
+        ``textChanged`` и снимает подсветку, как только пользователь
+        начинает редактировать поле.
+        """
+        widget.setProperty("invalid", True)
+        repolish(widget)
+        if widget not in self._invalid_watchers:
+            self._invalid_watchers.add(widget)
+            widget.textChanged.connect(lambda *_: self._clear_invalid(widget))
+
+    def _clear_invalid(self, widget):
+        """Снимает подсветку ошибки с поля."""
+        if widget.property("invalid"):
+            widget.setProperty("invalid", False)
+            repolish(widget)
+
+    def _validate_required_fields(self) -> bool:
+        """Проверяет обязательные поля. Возвращает False, если есть ошибки.
+
+        Для полей с масками проверяется точное число введённых цифр, чтобы
+        недозаполненные маски (например, «10.02.19__» или ИНН из 10 цифр)
+        не считались заполненными. Все проблемные поля подсвечиваются,
+        форма прокручивается к первому из них, ему передаётся фокус и
+        выводится предупреждение со списком всех ошибок.
+        """
+        problems = []
+        first_bad = None
+        for widget, title, digits_expected in self._required_fields():
+            text = widget.text().strip()
+            digits_entered = len(re.sub(r"\D", "", text))
+            if not text:
+                problems.append(f"«{title}» — обязательное поле")
+            elif digits_expected is not None and digits_entered != digits_expected:
+                problems.append(
+                    f"«{title}» — заполнено не полностью: "
+                    f"{digits_entered} из {digits_expected} цифр"
+                )
+            else:
+                continue
+            self._mark_invalid(widget)
+            if first_bad is None:
+                first_bad = widget
+
+        if first_bad is None:
+            return True
+
+        self.scroll.ensureWidgetVisible(first_bad)
+        first_bad.setFocus()
+        QMessageBox.warning(
+            self,
+            "Обязательные поля не заполнены",
+            "Сохранение невозможно. Заполните обязательные поля:\n\n"
+            + "\n".join(f"• {item}" for item in problems),
+        )
+        return False
+
     def _save_and_accept(self):
+        if not self._validate_required_fields():
+            return  # есть незаполненные поля — диалог не закрываем
         data = self.get_data_dict()
-        if not data["debtor_fio"]:
-            QMessageBox.warning(self, "Внимание", "Поле «ФИО должника» обязательно для заполнения.")
-            return
         self.debtor_saved.emit(data)
         self.accept()

@@ -63,6 +63,7 @@ QGroupBox {
 QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
+    top: 12px;
     left: 0px;
     padding: 0 @space_1 0 0;
     background-color: transparent;
@@ -186,9 +187,9 @@ QPushButton#primaryButton:pressed {
 }
 
 QPushButton#mainBuildButton {
-    background-color: @surface;
-    color: @text;
-    border: @border_w solid @accent_outline;
+    background-color: @accent;
+    color: @text_on_accent;
+    border: @border_w solid @accent_hover;
     border-radius: @radius;
     padding: @pad_btn_large;
     font-size: @fs_lg;
@@ -211,6 +212,7 @@ QPushButton#mainBuildButton:disabled {
     border-color: @btn_bg_disabled;
     color: @text_disabled;
 }
+
 
 QPushButton#dangerButton,
 QPushButton#rowDelBtn {
@@ -478,6 +480,10 @@ QLineEdit#formLineEdit:focus {
     background-color: @surface_2;
 }
 
+QLineEdit#formLineEdit[invalid="true"] {
+    border: @border_w solid @danger_text;
+    background-color: @danger_bg;
+}
 /* ------------------------------------------------------------- типографика -- */
 
 /* Роли текста: виджеты задают только objectName, размеры и цвета — здесь. */
@@ -942,16 +948,22 @@ QPushButton#sidebarNavButton:hover {
 }
 
 QPushButton#sidebarNavButton[active="true"] {
-    background-color: @surface;
-    color: @text;
-    border: @border_w solid @accent_outline;
+    background-color: @accent;
+    color: @text_on_accent;
+    border: @border_w solid @accent_hover;
     font-weight: 700;
 }
 
+QPushButton#sidebarNavButton[active="true"]:hover {
+    background-color: @accent_hover;
+    color: @text_on_accent;
+    border-color: @accent_hover;
+}
+
 QPushButton#sidebarSettingsButton {
-    background-color: @surface;
-    color: @text_nav;
-    border: @border_w solid @border_accent;
+    background-color: @accent;
+    color: @text_on_accent;
+    border: @border_w solid @accent_hover;
     border-radius: @radius;
     padding: @pad_btn_nav;
     font-size: @fs_sm;
@@ -960,10 +972,16 @@ QPushButton#sidebarSettingsButton {
 }
 
 QPushButton#sidebarSettingsButton:hover {
-    background-color: @surface_hover;
-    color: @accent_ink;
+    background-color: @accent_hover;
+    color: @text_on_accent;
     border-color: @accent_hover;
 }
+
+QPushButton#sidebarSettingsButton:pressed {
+    background-color: @accent_pressed;
+    color: @text_on_accent;
+}
+
 
 QLabel#sidebarVersion {
     font-size: @fs_xs;

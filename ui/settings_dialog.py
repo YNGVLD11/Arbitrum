@@ -1,7 +1,7 @@
 import os
 import json
 import shutil
-from PySide6.QtCore import Qt, QSettings, QStandardPaths, Signal
+from PySide6.QtCore import Qt, QSettings, QStandardPaths, Signal, QTimer
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QLineEdit, QTextEdit, QFileDialog, QRadioButton, QButtonGroup,
@@ -12,6 +12,7 @@ from ui.themes import (
     THEME_LIGHT, THEME_FEMININE, THEME_CAPPUCCINO, THEME_LAVENDER, THEME_LIME,
     get_app_icon, repolish
 )
+from ui.inquiry_panel import HintLineEdit
 from core.updater import (
     CURRENT_VERSION, CheckUpdateThread, DownloadUpdateThread, restart_and_replace
 )
@@ -171,9 +172,52 @@ class AppSettings:
         self.settings.setValue("manager_sro", val)
 
     @property
+    def manager_sro_ogrn(self) -> str:
+        return self.settings.value("manager_sro_ogrn", "") or ""
+
+    @manager_sro_ogrn.setter
+    def manager_sro_ogrn(self, val: str):
+        self.settings.setValue("manager_sro_ogrn", val)
+
+    @property
+    def manager_sro_inn(self) -> str:
+        return self.settings.value("manager_sro_inn", "") or ""
+
+    @manager_sro_inn.setter
+    def manager_sro_inn(self, val: str):
+        self.settings.setValue("manager_sro_inn", val)
+
+    @property
+    def manager_sro_address(self) -> str:
+        return self.settings.value("manager_sro_address", "") or ""
+
+    @manager_sro_address.setter
+    def manager_sro_address(self, val: str):
+        self.settings.setValue("manager_sro_address", val)
+
+    @property
     def manager_sro_requisites(self) -> str:
-        """Реквизиты СРО (ОГРН, ИНН, адрес) для публикаций."""
-        return self.settings.value("manager_sro_requisites", "")
+        """Реквизиты СРО (ОГРН, ИНН, адрес) для публикаций.
+
+        Обратная совместимость: если заполнено хотя бы одно из отдельных
+        полей (``manager_sro_ogrn`` / ``manager_sro_inn`` /
+        ``manager_sro_address``), строка собирается из них вида
+        «ОГРН ..., ИНН ..., адрес» с пропуском пустых частей; иначе
+        возвращается историческое значение ключа ``manager_sro_requisites``.
+        """
+        ogrn = (self.settings.value("manager_sro_ogrn", "") or "").strip()
+        inn = (self.settings.value("manager_sro_inn", "") or "").strip()
+        address = (self.settings.value("manager_sro_address", "") or "").strip()
+        if ogrn or inn or address:
+            parts = []
+            if ogrn:
+                parts.append(f"ОГРН {ogrn}")
+            if inn:
+                parts.append(f"ИНН {inn}")
+            if address:
+                parts.append(address)
+            return ", ".join(parts)
+        return self.settings.value("manager_sro_requisites", "") or ""
 
     @manager_sro_requisites.setter
     def manager_sro_requisites(self, val: str):
@@ -215,6 +259,9 @@ class SettingsDialog(QDialog):
         # Ссылки на фоновые потоки: QThread нельзя уничтожать работающим,
         # иначе Qt аварийно завершает процесс.
         self._threads: list = []
+        # Пользователь открывал вкладку «Реквизиты АУ»? Влияет на то,
+        # будет ли проверка обязательных полей запускаться при сохранении.
+        self._manager_tab_visited = False
         self._load_regions_from_file()
 
         self._init_ui()
@@ -341,6 +388,8 @@ class SettingsDialog(QDialog):
 
     def _switch_tab(self, index: int):
         self.pages_stack.setCurrentIndex(index)
+        if index == 1:
+            self._manager_tab_visited = True
         for i, btn in enumerate(self.nav_btns):
             btn.setProperty("active", i == index)
             btn.style().unpolish(btn)
@@ -443,108 +492,148 @@ class SettingsDialog(QDialog):
     # =========================================================================
     # Page 1: Реквизиты АУ по умолчанию
     # =========================================================================
+    def _make_field(self, label_text: str, placeholder: str = "", mask: str = ""):
+        """Создаёт пару «подпись + HintLineEdit».
+
+        Возвращает кортеж ``(контейнер, поле)``. Для полей с маской
+        используется HintLineEdit: он ставит курсор в начало пустого поля
+        по клику/фокусу и снимает маску, когда пустое поле теряет фокус.
+        """
+        container = QWidget()
+        v = QVBoxLayout(container)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(3)
+        lbl = QLabel(label_text)
+        lbl.setObjectName("hintLabel")
+        edit = HintLineEdit(placeholder)
+        if mask:
+            edit.setInputMask(mask)
+        v.addWidget(lbl)
+        v.addWidget(edit)
+        return container, edit
+
+    def _required_manager_fields(self):
+        """10 обязательных полей вкладки «Реквизиты АУ».
+
+        Возвращает список кортежей ``(поле, человекочитаемое название,
+        требуемое количество цифр)``, где 0 означает «проверять цифры не
+        нужно» (обычное текстовое поле).
+        """
+        return [
+            (self.edit_mgr_fio, "ФИО управляющего", 0),
+            (self.edit_mgr_phone, "Телефон", 11),
+            (self.edit_mgr_email, "Электронная почта", 0),
+            (self.edit_mgr_inn, "ИНН управляющего", 12),
+            (self.edit_mgr_snils, "СНИЛС", 11),
+            (self.edit_mgr_addr, "Почтовый адрес для корреспонденции", 0),
+            (self.edit_mgr_sro, "Наименование СРО", 0),
+            (self.edit_mgr_sro_ogrn, "ОГРН СРО", 13),
+            (self.edit_mgr_sro_inn, "ИНН СРО", 10),
+            (self.edit_mgr_sro_addr, "Адрес СРО", 0),
+        ]
+
     def _create_manager_page(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+
+        # Скролл, чтобы 4 карточки комфортно помещались на любом экране
+        scroll = QScrollArea()
+        scroll.setObjectName("formScrollArea")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        self._manager_scroll = scroll
+
+        content = QWidget()
+        content.setObjectName("transparentPane")
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
 
+        # -------------------------------------------------------------
+        # Группа 1: Реквизиты арбитражного управляющего (6 обязательных)
+        # -------------------------------------------------------------
         mgr_group = QGroupBox("Реквизиты арбитражного управляющего")
         form_layout = QVBoxLayout(mgr_group)
         form_layout.setContentsMargins(14, 12, 14, 12)
         form_layout.setSpacing(8)
 
         row1 = QHBoxLayout()
-        v_fio = QVBoxLayout()
-        v_fio.setSpacing(3)
-        lbl_fio = QLabel("ФИО управляющего:")
-        lbl_fio.setObjectName("hintLabel")
-        self.edit_mgr_fio = QLineEdit()
-        v_fio.addWidget(lbl_fio)
-        v_fio.addWidget(self.edit_mgr_fio)
-        row1.addLayout(v_fio, stretch=3)
+        box_fio, self.edit_mgr_fio = self._make_field(
+            "ФИО управляющего *", "Иванов Иван Иванович")
+        row1.addWidget(box_fio, stretch=3)
 
-        v_phone = QVBoxLayout()
-        v_phone.setSpacing(3)
-        lbl_phone = QLabel("Телефон:")
-        lbl_phone.setObjectName("hintLabel")
-        self.edit_mgr_phone = QLineEdit()
-        v_phone.addWidget(lbl_phone)
-        v_phone.addWidget(self.edit_mgr_phone)
-        row1.addLayout(v_phone, stretch=2)
+        box_phone, self.edit_mgr_phone = self._make_field(
+            "Телефон *", "+7 (999) 999-99-99", "+7 (999) 999-99-99;_")
+        row1.addWidget(box_phone, stretch=2)
         form_layout.addLayout(row1)
 
         row2 = QHBoxLayout()
-        v_email = QVBoxLayout()
-        v_email.setSpacing(3)
-        lbl_email = QLabel("Электронная почта:")
-        lbl_email.setObjectName("hintLabel")
-        self.edit_mgr_email = QLineEdit()
-        v_email.addWidget(lbl_email)
-        v_email.addWidget(self.edit_mgr_email)
-        row2.addLayout(v_email)
+        box_email, self.edit_mgr_email = self._make_field(
+            "Электронная почта *", "example@mail.ru")
+        row2.addWidget(box_email, stretch=2)
 
-        v_inn = QVBoxLayout()
-        v_inn.setSpacing(3)
-        lbl_inn = QLabel("ИНН:")
-        lbl_inn.setObjectName("hintLabel")
-        self.edit_mgr_inn = QLineEdit()
-        v_inn.addWidget(lbl_inn)
-        v_inn.addWidget(self.edit_mgr_inn)
-        row2.addLayout(v_inn)
+        box_inn, self.edit_mgr_inn = self._make_field(
+            "ИНН *", "12 цифр", "999999999999;_")
+        row2.addWidget(box_inn, stretch=1)
 
-        v_snils = QVBoxLayout()
-        v_snils.setSpacing(3)
-        lbl_snils = QLabel("СНИЛС:")
-        lbl_snils.setObjectName("hintLabel")
-        self.edit_mgr_snils = QLineEdit()
-        v_snils.addWidget(lbl_snils)
-        v_snils.addWidget(self.edit_mgr_snils)
-        row2.addLayout(v_snils)
+        box_snils, self.edit_mgr_snils = self._make_field(
+            "СНИЛС *", "123-456-789 00", "999-999-999 99;_")
+        row2.addWidget(box_snils, stretch=1)
         form_layout.addLayout(row2)
 
-        v_addr = QVBoxLayout()
-        v_addr.setSpacing(3)
-        lbl_addr = QLabel("Почтовый адрес для корреспонденции:")
-        lbl_addr.setObjectName("hintLabel")
-        self.edit_mgr_addr = QLineEdit()
-        v_addr.addWidget(lbl_addr)
-        v_addr.addWidget(self.edit_mgr_addr)
-        form_layout.addLayout(v_addr)
-
-        row3 = QHBoxLayout()
-        v_sro = QVBoxLayout()
-        v_sro.setSpacing(3)
-        lbl_sro = QLabel("СРО арбитражного управляющего:")
-        lbl_sro.setObjectName("hintLabel")
-        self.edit_mgr_sro = QLineEdit()
-        v_sro.addWidget(lbl_sro)
-        v_sro.addWidget(self.edit_mgr_sro)
-        row3.addLayout(v_sro, stretch=3)
-
-        v_sro_req = QVBoxLayout()
-        v_sro_req.setSpacing(3)
-        lbl_sro_req = QLabel("Реквизиты СРО (ОГРН, ИНН, адрес):")
-        lbl_sro_req.setObjectName("hintLabel")
-        self.edit_mgr_sro_req = QLineEdit()
-        self.edit_mgr_sro_req.setPlaceholderText("ОГРН 0000000000000, ИНН 0000000000, адрес")
-        v_sro_req.addWidget(lbl_sro_req)
-        v_sro_req.addWidget(self.edit_mgr_sro_req)
-        row3.addLayout(v_sro_req, stretch=4)
-
-        v_asst = QVBoxLayout()
-        v_asst.setSpacing(3)
-        lbl_asst = QLabel("Имя помощника/секретаря:")
-        lbl_asst.setObjectName("hintLabel")
-        self.edit_assistant_name = QLineEdit()
-        v_asst.addWidget(lbl_asst)
-        v_asst.addWidget(self.edit_assistant_name)
-        row3.addLayout(v_asst, stretch=2)
-        form_layout.addLayout(row3)
+        box_addr, self.edit_mgr_addr = self._make_field(
+            "Почтовый адрес для корреспонденции *", "Индекс, город, улица, дом, офис")
+        form_layout.addWidget(box_addr)
 
         layout.addWidget(mgr_group)
 
-        # Группа факсимильной подписи
+        # -------------------------------------------------------------
+        # Группа 2: Сведения о СРО (4 обязательных)
+        # -------------------------------------------------------------
+        sro_group = QGroupBox("Сведения о СРО")
+        sro_layout = QVBoxLayout(sro_group)
+        sro_layout.setContentsMargins(14, 12, 14, 12)
+        sro_layout.setSpacing(8)
+
+        box_sro, self.edit_mgr_sro = self._make_field(
+            "Наименование СРО *", "Ассоциация арбитражных управляющих «...»")
+        sro_layout.addWidget(box_sro)
+
+        row_sro = QHBoxLayout()
+        box_sro_ogrn, self.edit_mgr_sro_ogrn = self._make_field(
+            "ОГРН СРО *", "13 цифр", "9999999999999;_")
+        row_sro.addWidget(box_sro_ogrn, stretch=1)
+
+        box_sro_inn, self.edit_mgr_sro_inn = self._make_field(
+            "ИНН СРО *", "10 цифр", "9999999999;_")
+        row_sro.addWidget(box_sro_inn, stretch=1)
+        sro_layout.addLayout(row_sro)
+
+        box_sro_addr, self.edit_mgr_sro_addr = self._make_field(
+            "Адрес СРО *", "Индекс, город, улица, дом, офис")
+        sro_layout.addWidget(box_sro_addr)
+
+        layout.addWidget(sro_group)
+
+        # -------------------------------------------------------------
+        # Группа 3: Помощник / секретарь (необязательно)
+        # -------------------------------------------------------------
+        asst_group = QGroupBox("Помощник / секретарь")
+        asst_layout = QVBoxLayout(asst_group)
+        asst_layout.setContentsMargins(14, 12, 14, 12)
+        asst_layout.setSpacing(8)
+
+        box_asst, self.edit_assistant_name = self._make_field(
+            "Имя помощника / секретаря", "Имя помощника (необязательно)")
+        asst_layout.addWidget(box_asst)
+
+        layout.addWidget(asst_group)
+
+        # -------------------------------------------------------------
+        # Группа 4: Факсимиле подписи (необязательно)
+        # -------------------------------------------------------------
         sig_group = QGroupBox("Факсимиле подписи (для автоматической вставки в документы)")
         sig_layout = QVBoxLayout(sig_group)
         sig_layout.setContentsMargins(14, 12, 14, 12)
@@ -576,6 +665,13 @@ class SettingsDialog(QDialog):
         self._refresh_signature_status()
 
         layout.addStretch()
+
+        # Подсветка «invalid» снимается, как только пользователь правит поле
+        for edit, _label, _digits in self._required_manager_fields():
+            edit.textChanged.connect(lambda _text, w=edit: self._clear_invalid_mark(w))
+
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll)
         return page
 
     # =========================================================================
@@ -835,7 +931,10 @@ class SettingsDialog(QDialog):
         self.edit_mgr_snils.setText(self.app_settings.manager_snils)
         self.edit_mgr_addr.setText(self.app_settings.manager_corr_address)
         self.edit_mgr_sro.setText(self.app_settings.manager_sro)
-        self.edit_mgr_sro_req.setText(self.app_settings.manager_sro_requisites)
+        # HintLineEdit.setText сам применяет маску, если значение непустое
+        self.edit_mgr_sro_ogrn.setText(self.app_settings.manager_sro_ogrn)
+        self.edit_mgr_sro_inn.setText(self.app_settings.manager_sro_inn)
+        self.edit_mgr_sro_addr.setText(self.app_settings.manager_sro_address)
         self.edit_assistant_name.setText(self.app_settings.assistant_name)
         self._refresh_signature_status()
 
@@ -1257,7 +1356,65 @@ class SettingsDialog(QDialog):
         self.btn_check_update.setEnabled(True)
         self._set_status(f"Ошибка загрузки обновления: {err}", "error")
 
+    # --- валидация обязательных реквизитов АУ ------------------------------
+    def _clear_invalid_mark(self, widget):
+        """Снимает подсветку «invalid», когда пользователь исправляет поле."""
+        if widget.property("invalid"):
+            widget.setProperty("invalid", False)
+            repolish(widget)
+
+    def _any_manager_field_filled(self) -> bool:
+        return any(edit.text().strip()
+                   for edit, _label, _digits in self._required_manager_fields())
+
+    def _validate_manager_fields(self):
+        """Проверяет 10 обязательных полей реквизитов АУ.
+
+        Для полей с маской дополнительно проверяется полное количество
+        цифр (телефон — 11, ИНН ФУ — 12, СНИЛС — 11, ОГРН СРО — 13,
+        ИНН СРО — 10). Возвращает ``(список названий, список полей)``;
+        проблемные поля подсвечиваются свойством ``invalid``.
+        """
+        missing, invalid = [], []
+        for edit, label, digits in self._required_manager_fields():
+            self._clear_invalid_mark(edit)
+            value = edit.text().strip()
+            ok = bool(value)
+            if ok and digits:
+                only_digits = "".join(ch for ch in value if ch.isdigit())
+                ok = len(only_digits) == digits
+            if not ok:
+                missing.append(label)
+                invalid.append(edit)
+                edit.setProperty("invalid", True)
+                repolish(edit)
+        return missing, invalid
+
+    def _focus_invalid_field(self, widget):
+        """Прокручивает вкладку «Реквизиты АУ» к проблемному полю и фокусирует его."""
+        self._manager_scroll.ensureWidgetVisible(widget, 30, 30)
+        widget.setFocus()
+
     def _save_values(self):
+        # Валидация обязательных реквизитов АУ. Запускаем её, только если
+        # пользователь открывал вкладку «Реквизиты АУ» или хотя бы одно из
+        # 10 обязательных полей уже заполнено: иначе при первом запуске
+        # пользователь не смог бы просто сменить тему на первой вкладке.
+        if self._manager_tab_visited or self._any_manager_field_filled():
+            missing, invalid = self._validate_manager_fields()
+            if missing:
+                self._switch_tab(1)
+                first = invalid[0]
+                # singleShot(0): прокрутка выполняется после отрисовки страницы
+                QTimer.singleShot(0, lambda: self._focus_invalid_field(first))
+                QMessageBox.warning(
+                    self,
+                    "Заполните обязательные поля",
+                    "Не заполнены обязательные реквизиты арбитражного управляющего:\n\n• "
+                    + "\n• ".join(missing)
+                )
+                return
+
         # 1. General & Report
         self.app_settings.output_dir = self.dir_edit.text().strip()
         if self.fem_radio.isChecked():
@@ -1282,7 +1439,9 @@ class SettingsDialog(QDialog):
         self.app_settings.manager_snils = self.edit_mgr_snils.text().strip()
         self.app_settings.manager_corr_address = self.edit_mgr_addr.text().strip()
         self.app_settings.manager_sro = self.edit_mgr_sro.text().strip()
-        self.app_settings.manager_sro_requisites = self.edit_mgr_sro_req.text().strip()
+        self.app_settings.manager_sro_ogrn = self.edit_mgr_sro_ogrn.text().strip()
+        self.app_settings.manager_sro_inn = self.edit_mgr_sro_inn.text().strip()
+        self.app_settings.manager_sro_address = self.edit_mgr_sro_addr.text().strip()
         self.app_settings.assistant_name = self.edit_assistant_name.text().strip()
 
         # 3. Save displayed region & file

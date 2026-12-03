@@ -124,6 +124,42 @@ def add_sheet_2up(writer: pypdf.PdfWriter, left_page=None, right_page=None):
     return sheet
 
 
+def _normalize_page_to_a4_portrait(page: pypdf.PageObject) -> pypdf.PageObject:
+    """Вписывает страницу любого размера (например, US Letter) на лист А4 книжной ориентации."""
+    orig_w = float(page.mediabox.width)
+    orig_h = float(page.mediabox.height)
+    rot = getattr(page, "rotation", 0) % 360
+
+    pw, ph = (orig_h, orig_w) if rot in (90, 270) else (orig_w, orig_h)
+    # Если страница уже соответствует А4 книжной ориентации с допуском 4 pt — оставляем как есть
+    if abs(pw - A4_PORTRAIT_W) <= 4.0 and abs(ph - A4_PORTRAIT_H) <= 4.0 and rot == 0:
+        return page
+
+    sheet = pypdf.PageObject.create_blank_page(width=A4_PORTRAIT_W, height=A4_PORTRAIT_H)
+    page_copy = pypdf.PageObject.create_blank_page(width=orig_w, height=orig_h)
+    page_copy.merge_page(page)
+
+    if pw > ph:
+        # Альбомную страницу поворачиваем на 90°, чтобы она прошла проверку книжного А4
+        scale = min(A4_PORTRAIT_W / ph, A4_PORTRAIT_H / pw)
+        fitted_w = ph * scale
+        fitted_h = pw * scale
+        tx = (A4_PORTRAIT_W - fitted_w) / 2.0 + fitted_w
+        ty = (A4_PORTRAIT_H - fitted_h) / 2.0
+        t = pypdf.Transformation().rotate(90).scale(scale, scale).translate(tx, ty)
+    else:
+        scale = min(A4_PORTRAIT_W / pw, A4_PORTRAIT_H / ph)
+        fitted_w = pw * scale
+        fitted_h = ph * scale
+        tx = (A4_PORTRAIT_W - fitted_w) / 2.0
+        ty = (A4_PORTRAIT_H - fitted_h) / 2.0
+        t = pypdf.Transformation().scale(scale, scale).translate(tx, ty)
+
+    sheet.merge_transformed_page(page_copy, t)
+    return sheet
+
+
+
 def build_docx_report(
     file_paths: list[str],
     output_path: str,
@@ -351,14 +387,14 @@ def build_arbitr_report(
         writer = pypdf.PdfWriter()
 
         if layout_mode == "standard":
-            # Ordinary PDF merge: keep pages as they are (1-to-1)
-            report(65, "Объединение страниц в стандартном формате...")
+            report(65, "Объединение страниц и приведение к формату А4...")
             for idx, p in enumerate(collected_pages):
                 check_cancel()
                 pct = 65 + int((idx / total_input_pages) * 25)
-                report(pct, f"Добавление страницы ({idx + 1} из {total_input_pages})...")
-                writer.add_page(p)
+                report(pct, f"Обработка страницы ({idx + 1} из {total_input_pages})...")
+                writer.add_page(_normalize_page_to_a4_portrait(p))
             sheet_count = total_input_pages
+
         else:
             # 2-up compact A4 Portrait (2 pages per sheet)
             sheet_count = 0

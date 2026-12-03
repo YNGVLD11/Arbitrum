@@ -1,6 +1,6 @@
 import os
 import json
-from PySide6.QtCore import Qt, Signal, QObject, QEvent, QPoint, QSize
+from PySide6.QtCore import Qt, Signal, QObject, QEvent, QPoint, QSize, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QLineEdit, QComboBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
@@ -94,6 +94,8 @@ class HintLineEdit(QLineEdit):
             if cur:
                 super().setText(cur)
         super().focusInEvent(event)
+        if self._mask_pattern and not self.has_content():
+            QTimer.singleShot(0, lambda: self.setCursorPosition(0))
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
@@ -217,9 +219,10 @@ class DropArea(QFrame):
                 break
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.clicked.emit()
+        was_empty = not self.has_content()
         super().mousePressEvent(event)
+        if event.button() == Qt.LeftButton and self._mask_pattern and was_empty:
+            self.setCursorPosition(0)
 
 
 class InquiryGeneratorPanel(QWidget):

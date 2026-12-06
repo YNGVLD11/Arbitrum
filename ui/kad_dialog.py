@@ -133,6 +133,13 @@ class KadDialog(QDialog):
 
         header_row.addLayout(title_box, 1)
 
+        self.btn_browser = QPushButton("Открыть в браузере")
+        self.btn_browser.setObjectName("secondaryButton")
+        self.btn_browser.setFixedHeight(34)
+        self.btn_browser.setCursor(Qt.PointingHandCursor)
+        self.btn_browser.clicked.connect(self._open_in_browser)
+        header_row.addWidget(self.btn_browser)
+
         self.btn_refresh = QPushButton("")
         self.btn_refresh.setObjectName("primaryButton")
         self.btn_refresh.setToolTip("Обновить данные из КАД")
@@ -207,7 +214,7 @@ class KadDialog(QDialog):
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._render_events)
         root.addWidget(self.search_input)
-        root.addSpacing(32)
+        root.addSpacing(8)
 
         # Список прямоугольных карточек хронологии (прозрачная подложка в цвет фона модалки)
         self.scroll = QScrollArea()
@@ -237,12 +244,6 @@ class KadDialog(QDialog):
         self.btn_motion.setCursor(Qt.PointingHandCursor)
         self.btn_motion.clicked.connect(self._open_motion_dialog)
         footer.addWidget(self.btn_motion)
-
-        self.btn_browser = QPushButton("Открыть в браузере")
-        self.btn_browser.setObjectName("primaryButton")
-        self.btn_browser.setCursor(Qt.PointingHandCursor)
-        self.btn_browser.clicked.connect(self._open_in_browser)
-        footer.addWidget(self.btn_browser)
         root.addLayout(footer)
 
     def _format_meta_text(self) -> str:

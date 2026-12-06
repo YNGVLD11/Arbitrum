@@ -3,23 +3,44 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
 )
-from PySide6.QtGui import QFont
 from ui.themes import get_app_icon
+
+
+def _pluralize_files(n: int) -> str:
+    n_abs = abs(n) % 100
+    n1 = n_abs % 10
+    if 11 <= n_abs <= 19:
+        return f"{n} файлов"
+    if n1 == 1:
+        return f"{n} файл"
+    if 2 <= n1 <= 4:
+        return f"{n} файла"
+    return f"{n} файлов"
 
 
 class InquirySuccessDialog(QDialog):
     """
-    Modal success dialog shown after inquiry documents are generated.
-    Displays target directory and count of inquiries with 'Открыть папку' and 'Закрыть'.
+    Modal success dialog shown after documents are generated.
+    Displays target directory and count of generated files with 'Открыть папку' and 'Закрыть'.
     """
-    def __init__(self, output_dir: str, inquiries_count: int = 0, files_count: int = 0, parent=None):
+    def __init__(
+        self,
+        output_dir: str,
+        inquiries_count: int = 0,
+        files_count: int = 0,
+        parent=None,
+        title_text: str = "Запросы успешно сформированы!",
+        subtitle_text: str = "Пакет документов подготовлен и сохранён",
+    ):
         super().__init__(parent)
         self.output_dir = output_dir
         self.inquiries_count = inquiries_count or files_count
+        self.title_text = title_text
+        self.subtitle_text = subtitle_text
 
-        self.setWindowTitle("Запросы сформированы - Арбитрум")
+        self.setWindowTitle("Запросы сформированы — Арбитрум")
         self.setWindowIcon(get_app_icon())
-        self.setFixedSize(500, 240)
+        self.setMinimumWidth(500)
         self.setModal(True)
 
         self._init_ui()
@@ -40,18 +61,17 @@ class InquirySuccessDialog(QDialog):
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
 
-        title_lbl = QLabel("Запросы успешно сформированы!")
+        title_lbl = QLabel(self.title_text)
         title_lbl.setObjectName("headerTitle")
-        title_font = QFont("Segoe UI", 14, QFont.Bold)
-        title_lbl.setFont(title_font)
+        title_lbl.setWordWrap(True)
 
-        sub_lbl = QLabel("Пакет документов подготовлен и сохранен")
+        sub_lbl = QLabel(self.subtitle_text)
         sub_lbl.setObjectName("subTitle")
+        sub_lbl.setWordWrap(True)
 
         title_col.addWidget(title_lbl)
         title_col.addWidget(sub_lbl)
-        header_layout.addLayout(title_col)
-        header_layout.addStretch()
+        header_layout.addLayout(title_col, stretch=1)
         layout.addLayout(header_layout)
 
         # Info Card
@@ -64,9 +84,10 @@ class InquirySuccessDialog(QDialog):
         folder_name = os.path.basename(self.output_dir)
         folder_lbl = QLabel(folder_name)
         folder_lbl.setObjectName("headerTitle")
+        folder_lbl.setWordWrap(True)
         card_layout.addWidget(folder_lbl)
 
-        stats_lbl = QLabel(f"Сформировано файлов: {self.inquiries_count} ведомств")
+        stats_lbl = QLabel(f"Сформировано: {_pluralize_files(self.inquiries_count)}")
         stats_lbl.setObjectName("successHighlight")
         card_layout.addWidget(stats_lbl)
 

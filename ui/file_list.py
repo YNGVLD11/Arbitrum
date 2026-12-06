@@ -2,7 +2,7 @@ import os
 from PySide6.QtCore import Qt, Signal, QMimeData, QSize
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QFileDialog, QFrame, QApplication
+    QPushButton, QLabel, QFileDialog, QFrame, QApplication, QSizePolicy, QMessageBox
 )
 from PySide6.QtGui import QDrag
 from ui.themes import repolish
@@ -87,11 +87,14 @@ class FileItemWidget(QFrame):
 
         self.name_lbl = QLabel(os.path.basename(file_path))
         self.name_lbl.setObjectName("fileName")
+        self.name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setToolTip(file_path)
         info_layout.addWidget(self.name_lbl)
 
         self.sub_lbl = QLabel()
         self.sub_lbl.setObjectName("captionLabel")
+        self.sub_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.sub_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._update_sub_label()
         info_layout.addWidget(self.sub_lbl)
@@ -277,6 +280,16 @@ class FileDropListWidget(QListWidget):
 
         super().dropEvent(event)
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete:
+            row = self.currentRow()
+            if row >= 0:
+                parent_panel = self.parent()
+                if hasattr(parent_panel, "file_paths") and row < len(parent_panel.file_paths):
+                    parent_panel.remove_by_path(parent_panel.file_paths[row])
+                    return
+        super().keyPressEvent(event)
+
 
 class FileListPanel(QFrame):
     """
@@ -358,7 +371,7 @@ class FileListPanel(QFrame):
         self.clear_btn = QPushButton("Очистить")
         self.clear_btn.setObjectName("dangerButton")
         self.clear_btn.setFixedHeight(34)
-        self.clear_btn.clicked.connect(self.clear_files)
+        self.clear_btn.clicked.connect(self._confirm_clear_files)
         btn_layout.addWidget(self.clear_btn)
 
         layout.addLayout(btn_layout)
@@ -407,9 +420,13 @@ class FileListPanel(QFrame):
             self.list_widget.setItemWidget(item, widget)
 
         count = len(self.file_paths)
-        if count == 1:
-            cnt_str = "1 файл"
-        elif 2 <= count <= 4:
+        c100 = count % 100
+        c10 = count % 10
+        if 11 <= c100 <= 19:
+            cnt_str = f"{count} файлов"
+        elif c10 == 1:
+            cnt_str = f"{count} файл"
+        elif 2 <= c10 <= 4:
             cnt_str = f"{count} файла"
         else:
             cnt_str = f"{count} файлов"
@@ -513,12 +530,26 @@ class FileListPanel(QFrame):
         if path in self.file_paths:
             cur_row = self.list_widget.currentRow()
             self.file_paths.remove(path)
+            self.file_rotations.pop(path, None)
             new_sel = None
-            if self.file_paths:
+            if self.file_paths and cur_row >= 0:
                 new_idx = min(cur_row, len(self.file_paths) - 1)
                 new_sel = self.file_paths[new_idx]
             self._sync_items(selected_path=new_sel)
             self.file_list_changed.emit()
+
+    def _confirm_clear_files(self):
+        if not self.file_paths:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Очистить список файлов?",
+            f"Удалить все файлы из списка ({len(self.file_paths)} шт.)?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            self.clear_files()
 
     def clear_files(self):
         self.file_paths.clear()

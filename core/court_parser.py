@@ -86,15 +86,10 @@ def clean_court_name(raw_court: str) -> str:
     return c
 
 def _cap_word(word: str) -> str:
-    """Пишет слово с заглавной буквы, сохраняя дефисные части.
-
-    ``str.capitalize()`` приводит остаток к нижнему регистру, из-за чего
-    «Петрова-Водкина» превращалась в «Петрова-водкина» — искажённое ФИО
-    уходило в официальные документы.
-    """
+    """Пишет слово с заглавной буквы, сохраняя дефисные части и приводя хвост к нижнему регистру."""
     if not word:
         return word
-    return "-".join(part[:1].upper() + part[1:] for part in word.split("-"))
+    return "-".join(part[:1].upper() + part[1:].lower() for part in word.split("-"))
 
 
 def _inflect_surname_rule(surn: str, gender: str, case: str) -> str:
@@ -137,7 +132,7 @@ def inflect_fio(fio_str: str, case: str = 'gent') -> str:
         return fio_str
 
     surn, name, patr = parts
-    gender = 'femn' if patr.endswith(('вна', 'чна', 'шна', 'ична', 'вной', 'чной', 'вны', 'чны', 'шной', 'вну')) else 'masc'
+    gender = 'femn' if patr.lower().endswith(('вна', 'чна', 'шна', 'ична', 'вной', 'чной', 'вны', 'чны', 'шной', 'вну')) else 'masc'
 
     # Приоритет правилу склонения фамилий
     s_rule = _inflect_surname_rule(surn, gender, case)
@@ -174,7 +169,7 @@ def to_nomn_fio(fio_str: str) -> str:
         return fio_str
 
     surn, name, patr = parts
-    gender = 'femn' if patr.endswith(('вной', 'чной', 'шной', 'вны', 'чны', 'шны', 'вна', 'чна', 'вну')) else 'masc'
+    gender = 'femn' if patr.lower().endswith(('вной', 'чной', 'шной', 'вны', 'чны', 'шны', 'вна', 'чна', 'вну')) else 'masc'
 
     def _to_nomn(part: str, tag_name: str) -> str:
         candidates = morph.parse(part)
@@ -204,10 +199,15 @@ def extract_text_from_file(file_path: str) -> str:
         reader = pypdf.PdfReader(file_path)
         pages_text = [p.extract_text() or "" for p in reader.pages]
         return "\n".join(pages_text)
-    elif ext in ('.docx', '.doc'):
+    elif ext == '.docx':
         import docx
         doc = docx.Document(file_path)
         return "\n".join(p.text for p in doc.paragraphs)
+    elif ext == '.doc':
+        raise ValueError(
+            "Старый формат Word (.doc) не поддерживается напрямую. "
+            "Пересохраните судебный акт в формате .docx или .pdf."
+        )
     else:
         raise ValueError(f"Неподдерживаемый формат файла: {ext}")
 
@@ -391,7 +391,7 @@ def parse_court_decision(file_path: str, manager_fio: str = "") -> Dict[str, Any
             after_fio = single_norm[idx_fio:idx_fio + 200]
             mb = re.search(r'(\d{2}\.\d{2}\.\d{4})', after_fio)
     if not mb:
-        mb = re.search(r'(?:дата рождения|родивш[ая][яся|егося]+)[:\s]*(\d{2}\.\d{2}\.\d{4})', single_norm, re.IGNORECASE)
+        mb = re.search(r'(?:дата рождения|родивш(?:егося|ейся|ийся|аяся))[:\s]*(\d{2}\.\d{2}\.\d{4})', single_norm, re.IGNORECASE)
     if mb:
         res["debtor_birth_date"] = mb.group(1)
 
@@ -446,7 +446,7 @@ def parse_court_decision(file_path: str, manager_fio: str = "") -> Dict[str, Any
         if msb:
             res["spouse_birth_date"] = msb.group(1)
     else:
-        m_divorced = re.search(r'Должник состоял в браке\s*с\s*([А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+)', single_norm)
+        m_divorced = re.search(r'Должник состояла? в браке\s*с\s*([А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+)', single_norm)
         if m_divorced:
             res["spouse_status"] = "divorced"
             raw_spouse = m_divorced.group(1).strip()
@@ -486,15 +486,16 @@ class CourtParserWorker(QThread):
     parsed = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, file_path: str):
+    def __init__(self, file_path: str, manager_fio: str = ""):
         super().__init__()
         self.file_path = file_path
+        self.manager_fio = manager_fio
 
     def run(self):
         try:
             self.started_signal.emit()
             self.progress.emit(20, "Чтение файла документа...")
-            res = parse_court_decision(self.file_path)
+            res = parse_court_decision(self.file_path, manager_fio=self.manager_fio)
             self.progress.emit(70, "Анализ реквизитов и участников...")
             self.progress.emit(100, "Готово")
             self.finished_signal.emit(res)

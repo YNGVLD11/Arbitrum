@@ -25,7 +25,8 @@ class BuildSuccessDialog(QDialog):
 
         self.setWindowTitle("Сборка отчёта завершена")
         self.setWindowIcon(get_app_icon())
-        self.setFixedSize(500, 360)
+        self.setMinimumSize(500, 340)
+        self.resize(520, 380)
         self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
 
         self._init_ui()

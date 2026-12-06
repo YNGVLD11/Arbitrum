@@ -1,9 +1,11 @@
 import os
 import datetime
+import shiboken6
 from PySide6.QtCore import Qt, QThread, Signal, QRectF
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QSplitter, QMessageBox, QApplication, QStackedWidget
+    QPushButton, QSplitter, QMessageBox, QApplication, QStackedWidget,
+    QComboBox, QLabel, QFrame
 )
 from PySide6.QtGui import QPainter
 
@@ -20,6 +22,7 @@ from ui.progress_dialog import BuildProgressDialog
 from ui.success_dialog import BuildSuccessDialog
 from core.converter import build_arbitr_report
 from core.database import DatabaseManager
+from core.paths import get_debtor_dir, build_doc_filename, unique_filepath
 from core.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -77,7 +80,7 @@ class BuildWorker(QThread):
     def shutdown(self, wait_ms: int = 15000) -> None:
         """Просит поток остановиться и дожидается его завершения."""
         self._is_cancelled = True
-        if self.isRunning() and not self.wait(wait_ms):
+        if shiboken6.isValid(self) and self.isRunning() and not self.wait(wait_ms):
             logger.warning("Поток сборки не завершился за %s мс", wait_ms)
 
 
@@ -130,6 +133,23 @@ class MainWindow(QMainWindow):
         report_layout.setContentsMargins(0, 0, 0, 0)
         report_layout.setSpacing(12)
 
+        # Выбор должника для сохранения отчёта в его личную папку
+        debtor_bar = QFrame()
+        debtor_bar.setObjectName("cardFrame")
+        debtor_bar_layout = QHBoxLayout(debtor_bar)
+        debtor_bar_layout.setContentsMargins(14, 8, 14, 8)
+        debtor_bar_layout.setSpacing(10)
+
+        lbl_rep_debtor = QLabel("Должник:")
+        lbl_rep_debtor.setObjectName("fieldLabel")
+        debtor_bar_layout.addWidget(lbl_rep_debtor)
+
+        self.report_debtor_combo = QComboBox()
+        self.report_debtor_combo.setMinimumWidth(320)
+        self.report_debtor_combo.setFixedHeight(34)
+        debtor_bar_layout.addWidget(self.report_debtor_combo, stretch=1)
+        report_layout.addWidget(debtor_bar)
+
         # Central Splitter (List 2/3 on Left, Preview 1/3 on Right)
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.setHandleWidth(16)
@@ -175,17 +195,49 @@ class MainWindow(QMainWindow):
         # -------------------------------------------------------------
         self.kartoteka_panel = KartotekaPanel(db_manager=self.db_manager, settings=self.app_settings, parent=self)
         self.kartoteka_panel.debtors_changed.connect(self.inquiry_panel.refresh_debtors_list)
+        self.kartoteka_panel.debtors_changed.connect(self._refresh_report_debtors)
         self.kartoteka_panel.debtor_selected_for_inquiry.connect(self._on_debtor_selected_for_inquiry)
         self.stack.addWidget(self.kartoteka_panel)
 
+        self._refresh_report_debtors()
         self._update_build_button_state()
+
+    def _refresh_report_debtors(self):
+        if not hasattr(self, "report_debtor_combo"):
+            return
+        cur_data = self.report_debtor_combo.currentData()
+        prev_id = cur_data.get("id") if isinstance(cur_data, dict) else None
+
+        self.report_debtor_combo.blockSignals(True)
+        self.report_debtor_combo.clear()
+        self.report_debtor_combo.addItem("Без привязки к должнику (общая папка)", None)
+
+        restore_idx = 0
+        for debtor in self.db_manager.get_debtors():
+            fio = (debtor.get("full_name") or "").strip()
+            case_no = (debtor.get("case_number") or "").strip()
+            label = f"{fio} ({case_no})" if case_no else fio
+            self.report_debtor_combo.addItem(label, debtor)
+            if prev_id is not None and debtor.get("id") == prev_id:
+                restore_idx = self.report_debtor_combo.count() - 1
+
+        self.report_debtor_combo.setCurrentIndex(restore_idx)
+        self.report_debtor_combo.blockSignals(False)
 
     def _on_page_changed(self, idx: int):
         self.stack.setCurrentIndex(idx)
 
+    def _worker_running(self) -> bool:
+        return self.worker is not None and shiboken6.isValid(self.worker) and self.worker.isRunning()
+
+    def _on_worker_finished(self, worker) -> None:
+        if self.worker is worker:
+            self.worker = None
+
     def closeEvent(self, event):
         if self.worker is not None:
-            self.worker.shutdown()
+            if shiboken6.isValid(self.worker):
+                self.worker.shutdown()
             self.worker = None
         if hasattr(self, "preview_panel"):
             self.preview_panel.shutdown()
@@ -195,7 +247,13 @@ class MainWindow(QMainWindow):
         pos = event.position().toPoint()
         child = self.childAt(pos)
         if hasattr(self, "file_list_panel"):
-            if child is None or not self.file_list_panel.list_widget.isAncestorOf(child):
+            in_list = child is not None and self.file_list_panel.list_widget.isAncestorOf(child)
+            in_preview = (
+                hasattr(self, "preview_panel")
+                and child is not None
+                and (child is self.preview_panel or self.preview_panel.isAncestorOf(child))
+            )
+            if not in_list and not in_preview:
                 self.file_list_panel.clear_selection()
         super().mousePressEvent(event)
 
@@ -232,6 +290,7 @@ class MainWindow(QMainWindow):
     def _on_backup_restored(self):
         if hasattr(self, "kartoteka_panel"):
             self.kartoteka_panel.refresh_table()
+        self._refresh_report_debtors()
 
     def _on_settings_saved(self):
         new_theme = self.app_settings.theme
@@ -262,7 +321,7 @@ class MainWindow(QMainWindow):
             self.file_list_panel.list_widget.setCurrentRow(0)
 
     def _start_build(self):
-        if self.worker is not None and self.worker.isRunning():
+        if self._worker_running():
             QMessageBox.information(self, "Сборка уже идёт",
                                     "Дождитесь завершения текущей сборки.")
             return
@@ -282,13 +341,28 @@ class MainWindow(QMainWindow):
 
         fmt = self.app_settings.output_format.lower()
         ext = ".docx" if fmt == "docx" else ".pdf"
-        timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        out_filename = f"Отчет_АУ_{timestamp}{ext}"
-        out_path = os.path.join(out_dir, out_filename)
+        today_str = datetime.datetime.now().strftime("%d.%m.%Y")
+
+        target_dir = out_dir
+        selected_debtor = self.report_debtor_combo.currentData() if hasattr(self, "report_debtor_combo") else None
+        if isinstance(selected_debtor, dict):
+            debtor_fio = (selected_debtor.get("full_name") or "").strip()
+            target_dir = get_debtor_dir(
+                out_dir,
+                debtor_fio,
+                selected_debtor.get("case_number", ""),
+                subfolder="Отчёты",
+                create=True,
+            )
+            out_filename = build_doc_filename("Отчёт АУ", debtor_fio, ext, date_str=today_str)
+        else:
+            out_filename = build_doc_filename("Отчёт АУ", "", ext, date_str=today_str)
+        out_path = unique_filepath(target_dir, out_filename)
 
         rotations = self.file_list_panel.get_file_rotations()
 
-        self.progress_dlg = BuildProgressDialog(self)
+        heading = "Формирование единого DOCX-документа" if fmt == "docx" else "Формирование единого PDF-документа"
+        self.progress_dlg = BuildProgressDialog(self, heading=heading)
         self.worker = BuildWorker(
             file_paths=paths,
             output_path=out_path,
@@ -298,11 +372,13 @@ class MainWindow(QMainWindow):
             new_sheet_for_landscape=self.app_settings.new_sheet_for_landscape
         )
 
-        self.progress_dlg.cancel_requested.connect(self.worker.cancel)
-        self.worker.progress.connect(self.progress_dlg.set_progress)
-        self.worker.build_finished.connect(self._on_build_finished)
-        self.worker.build_failed.connect(self._on_build_failed)
-        self.worker.finished.connect(self.worker.deleteLater)
+        worker = self.worker
+        self.progress_dlg.cancel_requested.connect(worker.cancel)
+        worker.progress.connect(self.progress_dlg.set_progress)
+        worker.build_finished.connect(self._on_build_finished)
+        worker.build_failed.connect(self._on_build_failed)
+        worker.finished.connect(lambda w=worker: self._on_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
 
         self.build_btn.setEnabled(False)
         self.worker.start()

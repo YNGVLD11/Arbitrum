@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+import shiboken6
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QWidget
 
@@ -58,7 +59,7 @@ def run_with_progress(
     ``fn`` вызывается как ``fn(emit_progress, is_cancelled)``.
     Возвращает worker (нужен вызывающему коду, чтобы держать ссылку).
     """
-    dialog = BuildProgressDialog(parent)
+    dialog = BuildProgressDialog(parent, heading=title)
     dialog.setWindowTitle(title)
     if not show_cancel:
         dialog.cancel_btn.setEnabled(False)
@@ -84,12 +85,13 @@ def run_with_progress(
 
     worker.start()
     dialog.exec()
+    dialog.deleteLater()
     return worker
 
 
 def shutdown_worker(worker: Optional[FunctionWorker], wait_ms: int = 15000) -> None:
     """Аккуратно дождаться завершения воркера перед закрытием окна."""
-    if worker is not None and worker.isRunning():
+    if worker is not None and shiboken6.isValid(worker) and worker.isRunning():
         worker.cancel()
         if not worker.wait(wait_ms):
             logger.warning("Фоновый поток не завершился за %s мс", wait_ms)

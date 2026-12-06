@@ -33,18 +33,30 @@ def _get_profile_dir() -> str:
 def _launch_persistent_browser(p, profile_dir: str, headless: bool = True):
     """Запускает системный Edge или Chrome с постоянным профилем (сохраняет куки).
 
-    По умолчанию браузер работает без окна (headless): пользователь не должен
-    видеть, как открывается и закрывается браузер при каждом обновлении КАД.
-    Если окно всё-таки нужно (например, пройти капчу), его показывают явно.
+    Сайт kad.arbitr.ru блокирует и «подвешивает» настоящий headless-режим
+    (HeadlessChrome), из-за чего загрузка висит до таймаута. Поэтому всегда
+    запускается полноценный браузер: при ``headless=True`` окно уводится за
+    пределы экрана (``-32000,-32000``), чтобы не мешать пользователю и при
+    этом загружать карточку за пару секунд; при ``headless=False`` окно
+    показывается на экране (например, чтобы пройти капчу).
     """
+    args = [
+        "--disable-blink-features=AutomationControlled",
+        "--window-size=1280,900",
+    ]
+    if headless:
+        args.append("--window-position=-32000,-32000")
+    else:
+        args.append("--window-position=120,80")
+
     for channel in ("msedge", "chrome", None):
         try:
             kwargs: Dict[str, Any] = {
                 "user_data_dir": profile_dir,
-                "headless": headless,
+                "headless": False,
                 "locale": "ru-RU",
                 "viewport": {"width": 1280, "height": 900},
-                "args": ["--disable-blink-features=AutomationControlled"],
+                "args": args,
             }
             if channel:
                 kwargs["channel"] = channel
@@ -57,10 +69,33 @@ def _launch_persistent_browser(p, profile_dir: str, headless: bool = True):
     )
 
 
+def _dismiss_kad_popups(page) -> None:
+    """Закрывает всплывающие промо-баннеры kad.arbitr.ru, перекрывающие форму поиска."""
+    try:
+        close_btn = page.locator(
+            ".b-promo_notification-popup-close, .js-promo_notification-popup-close, "
+            ".b-promo_notification .close"
+        ).first
+        if close_btn.count() > 0 and close_btn.is_visible():
+            close_btn.click(timeout=2000)
+    except Exception:
+        pass
+    try:
+        page.evaluate(
+            """() => {
+                document.querySelectorAll(
+                    '.b-promo_notification, .b-promo_notification-popup_wrapper'
+                ).forEach(el => el.remove());
+            }"""
+        )
+    except Exception:
+        pass
+
+
 def fetch_kad_case(
     case_number: str,
     kad_url: str = "",
-    timeout_ms: int = 25000,
+    timeout_ms: int = 15000,
     headless: bool = True,
 ) -> Dict[str, Any]:
     """
@@ -94,110 +129,116 @@ def fetch_kad_case(
         profile_dir = _get_profile_dir()
         with sync_playwright() as p:
             context = _launch_persistent_browser(p, profile_dir, headless=headless)
-            page = context.pages[0] if context.pages else context.new_page()
-            page.set_default_timeout(timeout_ms)
-
-            target_url = kad_url.strip() if kad_url else ""
-            if not target_url:
-                page.goto("https://kad.arbitr.ru/", wait_until="domcontentloaded")
-                # Поле ввода номера дела
-                case_input = page.locator("#sug-cases input").first
-                case_input.wait_for(state="visible", timeout=timeout_ms)
-                case_input.fill(case_number)
-                page.locator("#b-form-submit button").first.click()
-
-                # Ждём появления ссылки на найденное дело
-                link = page.locator("a.num_case").first
-                link.wait_for(state="visible", timeout=timeout_ms)
-                href = link.get_attribute("href") or ""
-                if href.startswith("/"):
-                    target_url = f"https://kad.arbitr.ru{href}"
-                elif href.startswith("http"):
-                    target_url = href
-                else:
-                    target_url = page.url
-
-            if target_url and page.url != target_url:
-                page.goto(target_url, wait_until="domcontentloaded")
-
-            # Ждём загрузки блока инстанции или проверяем видимую капчу
             try:
-                page.locator(".b-case-instance, .b-chrono-item, #chrono_list_content").first.wait_for(
-                    state="attached", timeout=timeout_ms
-                )
-            except Exception:
-                captcha_visible = page.locator(".b-captcha:visible, input[name*='captcha' i]:visible").count() > 0
-                context.close()
-                if captcha_visible:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.set_default_timeout(timeout_ms)
+
+                target_url = kad_url.strip() if kad_url else ""
+                if not target_url:
+                    page.goto("https://kad.arbitr.ru/", wait_until="domcontentloaded")
+                    _dismiss_kad_popups(page)
+                    # Поле ввода номера дела
+                    case_input = page.locator("#sug-cases input").first
+                    case_input.wait_for(state="visible", timeout=timeout_ms)
+                    case_input.fill(case_number)
+                    _dismiss_kad_popups(page)
+                    page.locator("#b-form-submit button").first.click()
+
+                    # Ждём появления ссылки на найденное дело
+                    link = page.locator("a.num_case").first
+                    link.wait_for(state="visible", timeout=timeout_ms)
+                    href = link.get_attribute("href") or ""
+                    if href.startswith("/"):
+                        target_url = f"https://kad.arbitr.ru{href}"
+                    elif href.startswith("http"):
+                        target_url = href
+                    else:
+                        target_url = page.url
+
+                if target_url and page.url != target_url:
+                    page.goto(target_url, wait_until="domcontentloaded")
+
+                # Ждём загрузки блока инстанции или проверяем видимую капчу
+                try:
+                    page.locator(".b-case-instance, .b-chrono-item, #chrono_list_content").first.wait_for(
+                        state="attached", timeout=timeout_ms
+                    )
+                except Exception:
+                    captcha_visible = page.locator(".b-captcha:visible, input[name*='captcha' i]:visible").count() > 0
+                    if captcha_visible:
+                        return {
+                            "kad_url": target_url,
+                            "next_hearing": "",
+                            "events": [],
+                            "error": "Сайт КАД запросил проверку (капчу). Откройте дело в браузере кнопкой ниже.",
+                        }
                     return {
                         "kad_url": target_url,
                         "next_hearing": "",
                         "events": [],
-                        "error": "Сайт КАД запросил проверку (капчу). Откройте дело в браузере кнопкой ниже.",
+                        "error": "Не удалось дождаться загрузки карточки дела на kad.arbitr.ru.",
                     }
+
+                # Ближайшее заседание
+                next_hearing = ""
+                hearing_loc = page.locator(".b-case-hearing, .r-case-hearing").first
+                if hearing_loc.count() > 0:
+                    next_hearing = " ".join(hearing_loc.inner_text().split())
+
+                # Раскрываем хронологию (синий плюсик), если список ещё не раскрыт
+                if page.locator(".b-chrono-item").count() == 0:
+                    plus_btn = page.locator(".b-collapse, .js-collapse").first
+                    if plus_btn.count() > 0:
+                        try:
+                            plus_btn.click()
+                            page.locator(".b-chrono-item").first.wait_for(state="visible", timeout=10000)
+                        except Exception:
+                            pass
+
+                # Собираем карточки хронологии через JS для скорости и надёжности
+                events: List[Dict[str, str]] = page.evaluate(
+                    """() => {
+                        const items = Array.from(document.querySelectorAll('.b-chrono-item'));
+                        return items.map(el => {
+                            const dateEl = el.querySelector('.case-date, .b-chrono-item-header .date, .l-col .b-case-date');
+                            const typeEl = el.querySelector('.case-type, .b-chrono-item-header .type, .l-col .b-case-type');
+                            const authorEl = el.querySelector('.b-chrono-item-header .author, .r-col .b-case-subject, .b-case-publish_user');
+                            const titleEl = el.querySelector('.b-case-result-text, .b-chrono-item-body, .r-col .b-case-text');
+                            const replyEl = el.querySelector('.b-case-reply, .b-chrono-item-reply, .additional-info');
+                            const pdfEl = el.querySelector('a[href*=".pdf"], a.b-case-result-text--link');
+
+                            let pdfUrl = '';
+                            if (pdfEl) {
+                                const href = pdfEl.getAttribute('href') || '';
+                                pdfUrl = href.startsWith('/') ? ('https://kad.arbitr.ru' + href) : href;
+                            }
+
+                            const clean = (node) => node ? node.innerText.replace(/\\s+/g, ' ').trim() : '';
+
+                            return {
+                                date: clean(dateEl),
+                                doc_type: clean(typeEl),
+                                author: clean(authorEl),
+                                title: clean(titleEl) || clean(el),
+                                reply_to: clean(replyEl),
+                                pdf_url: pdfUrl
+                            };
+                        });
+                    }"""
+                )
+
+                final_url = page.url or target_url
                 return {
-                    "kad_url": target_url,
-                    "next_hearing": "",
-                    "events": [],
-                    "error": "Не удалось дождаться загрузки карточки дела на kad.arbitr.ru.",
+                    "kad_url": final_url,
+                    "next_hearing": next_hearing,
+                    "events": events or [],
+                    "error": None,
                 }
-
-            # Ближайшее заседание
-            next_hearing = ""
-            hearing_loc = page.locator(".b-case-hearing, .r-case-hearing").first
-            if hearing_loc.count() > 0:
-                next_hearing = " ".join(hearing_loc.inner_text().split())
-
-            # Раскрываем хронологию (синий плюсик), если список ещё не раскрыт
-            if page.locator(".b-chrono-item").count() == 0:
-                plus_btn = page.locator(".b-collapse, .js-collapse").first
-                if plus_btn.count() > 0:
-                    try:
-                        plus_btn.click()
-                        page.locator(".b-chrono-item").first.wait_for(state="visible", timeout=10000)
-                    except Exception:
-                        pass
-
-            # Собираем карточки хронологии через JS для скорости и надёжности
-            events: List[Dict[str, str]] = page.evaluate(
-                """() => {
-                    const items = Array.from(document.querySelectorAll('.b-chrono-item'));
-                    return items.map(el => {
-                        const dateEl = el.querySelector('.case-date, .b-chrono-item-header .date, .l-col .b-case-date');
-                        const typeEl = el.querySelector('.case-type, .b-chrono-item-header .type, .l-col .b-case-type');
-                        const authorEl = el.querySelector('.b-chrono-item-header .author, .r-col .b-case-subject, .b-case-publish_user');
-                        const titleEl = el.querySelector('.b-case-result-text, .b-chrono-item-body, .r-col .b-case-text');
-                        const replyEl = el.querySelector('.b-case-reply, .b-chrono-item-reply, .additional-info');
-                        const pdfEl = el.querySelector('a[href*=".pdf"], a.b-case-result-text--link');
-
-                        let pdfUrl = '';
-                        if (pdfEl) {
-                            const href = pdfEl.getAttribute('href') || '';
-                            pdfUrl = href.startsWith('/') ? ('https://kad.arbitr.ru' + href) : href;
-                        }
-
-                        const clean = (node) => node ? node.innerText.replace(/\\s+/g, ' ').trim() : '';
-
-                        return {
-                            date: clean(dateEl),
-                            doc_type: clean(typeEl),
-                            author: clean(authorEl),
-                            title: clean(titleEl) || clean(el),
-                            reply_to: clean(replyEl),
-                            pdf_url: pdfUrl
-                        };
-                    });
-                }"""
-            )
-
-            final_url = page.url or target_url
-            context.close()
-            return {
-                "kad_url": final_url,
-                "next_hearing": next_hearing,
-                "events": events or [],
-                "error": None,
-            }
+            finally:
+                try:
+                    context.close()
+                except Exception:
+                    pass
 
     except Exception as exc:
         logger.exception("Ошибка при получении данных с kad.arbitr.ru")

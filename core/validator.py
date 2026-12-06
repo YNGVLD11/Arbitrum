@@ -97,6 +97,14 @@ class RussianPostValidator:
 
         if reader.is_encrypted:
             errors.append("Документ защищен паролем. Сервис не принимает зашифрованные файлы.")
+            return ValidationResult(
+                is_valid=False,
+                file_path=file_path,
+                file_size_bytes=file_size,
+                page_count=0,
+                errors=errors,
+                warnings=warnings
+            )
 
         page_count = len(reader.pages)
         if page_count == 0:

@@ -4,9 +4,9 @@ from PySide6.QtCore import Qt, Signal, QObject, QEvent, QPoint, QSize, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QLineEdit, QComboBox, QCheckBox, QRadioButton, QButtonGroup, QScrollArea,
-    QFrame, QMessageBox, QToolTip, QCompleter, QSplitter, QInputDialog
+    QFrame, QMessageBox, QCompleter, QSplitter, QInputDialog
 )
-from PySide6.QtGui import QCursor, QIcon
+from PySide6.QtGui import QIcon
 from core.court_parser import inflect_fio, to_nomn_fio
 from core.inquiry_generator import (
     TEMPLATES_CONFIG, generate_inquiries, detect_region_info, get_regions_dict,
@@ -59,17 +59,30 @@ class HintLineEdit(QLineEdit):
         self.setToolTip(self.hint_text)
         self.setObjectName("formLineEdit")
         self._mask_pattern = ""
+        self._empty_mask_text = ""
 
     def setInputMask(self, mask: str):
-        self._mask_pattern = mask
+        self._mask_pattern = mask or ""
+        if self._mask_pattern:
+            probe = QLineEdit()
+            probe.setInputMask(self._mask_pattern)
+            self._empty_mask_text = probe.text()
+        else:
+            self._empty_mask_text = ""
         if self.hasFocus() or self.has_content():
             super().setInputMask(self._mask_pattern)
         else:
             super().setInputMask("")
 
-    def has_content(self) -> bool:
-        raw = super().text()
+    def _is_meaningful(self, raw: str) -> bool:
+        if not raw:
+            return False
+        if self._empty_mask_text and raw == self._empty_mask_text:
+            return False
         return any(c.isalnum() for c in raw)
+
+    def has_content(self) -> bool:
+        return self._is_meaningful(super().text())
 
     def text(self) -> str:
         if not self.has_content():
@@ -78,7 +91,7 @@ class HintLineEdit(QLineEdit):
 
     def setText(self, text):
         val_str = "" if text is None else str(text)
-        if any(c.isalnum() for c in val_str):
+        if self._is_meaningful(val_str):
             if self._mask_pattern and not super().inputMask():
                 super().setInputMask(self._mask_pattern)
             super().setText(val_str)
@@ -86,6 +99,12 @@ class HintLineEdit(QLineEdit):
             if not self.hasFocus() and self._mask_pattern:
                 super().setInputMask("")
             super().setText("")
+
+    def mousePressEvent(self, event):
+        was_empty = not self.has_content()
+        super().mousePressEvent(event)
+        if event.button() == Qt.LeftButton and self._mask_pattern and was_empty:
+            self.setCursorPosition(0)
 
     def focusInEvent(self, event):
         if self._mask_pattern and not super().inputMask():
@@ -102,15 +121,6 @@ class HintLineEdit(QLineEdit):
         if self._mask_pattern and not self.has_content():
             super().setInputMask("")
             super().setText("")
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        if self.hint_text:
-            QToolTip.showText(QCursor.pos(), self.hint_text, self)
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        QToolTip.hideText()
 
 
 class CreditorRowWidget(QWidget):
@@ -219,10 +229,9 @@ class DropArea(QFrame):
                 break
 
     def mousePressEvent(self, event):
-        was_empty = not self.has_content()
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
         super().mousePressEvent(event)
-        if event.button() == Qt.LeftButton and self._mask_pattern and was_empty:
-            self.setCursorPosition(0)
 
 
 class InquiryGeneratorPanel(QWidget):
@@ -508,7 +517,7 @@ class InquiryGeneratorPanel(QWidget):
 
         self.btn_clear = QPushButton("Очистить")
         self.btn_clear.setObjectName("dangerButton")
-        self.btn_clear.clicked.connect(self.clear_fields)
+        self.btn_clear.clicked.connect(self._confirm_clear_fields)
         left_btn_bar.addWidget(self.btn_clear)
 
         left_layout.addLayout(left_btn_bar)
@@ -647,14 +656,20 @@ class InquiryGeneratorPanel(QWidget):
     def _on_debtor_name_changed(self, text: str):
         nomn = to_nomn_fio(text.strip())
         gent = inflect_fio(nomn, 'gent')
-        if not self.edit_debtor_fio_gen.text() or self.edit_debtor_fio_gen.hasFocus() is False:
+        cur = self.edit_debtor_fio_gen.text().strip()
+        last_auto = getattr(self, "_last_auto_debtor_gen", "")
+        if not cur or cur == last_auto:
             self.edit_debtor_fio_gen.setText(gent)
+            self._last_auto_debtor_gen = gent
 
     def _on_spouse_name_changed(self, text: str):
         nomn = to_nomn_fio(text.strip())
         instr = inflect_fio(nomn, 'ablt')
-        if not self.edit_spouse_fio_instr.text() or self.edit_spouse_fio_instr.hasFocus() is False:
+        cur = self.edit_spouse_fio_instr.text().strip()
+        last_auto = getattr(self, "_last_auto_spouse_instr", "")
+        if not cur or cur == last_auto:
             self.edit_spouse_fio_instr.setText(instr)
+            self._last_auto_spouse_instr = instr
 
     def _on_spouse_status_changed(self, btn_id: int):
         has_spouse = (btn_id in (1, 2))
@@ -738,8 +753,11 @@ class InquiryGeneratorPanel(QWidget):
         self.edit_petition_date.setText(data.get("petition_date", ""))
         self.edit_court_name.setText(data.get("court_name", ""))
 
-        self.edit_debtor_fio.setText(data.get("debtor_fio") or data.get("full_name", ""))
-        self.edit_debtor_fio_gen.setText(data.get("debtor_fio_gen", ""))
+        debtor_fio = data.get("debtor_fio") or data.get("full_name") or ""
+        self.edit_debtor_fio.setText(debtor_fio)
+        debtor_fio_gen = data.get("debtor_fio_gen") or ""
+        if debtor_fio_gen or not debtor_fio:
+            self.edit_debtor_fio_gen.setText(debtor_fio_gen)
         self.edit_debtor_birth.setText(data.get("debtor_birth_date", ""))
         self.edit_debtor_place.setText(data.get("debtor_birth_place", ""))
         self.edit_debtor_addr.setText(data.get("debtor_address") or data.get("address", ""))
@@ -778,8 +796,11 @@ class InquiryGeneratorPanel(QWidget):
             self.rb_not_married.setChecked(True)
             self._on_spouse_status_changed(0)
 
-        self.edit_spouse_fio.setText(data.get("spouse_fio", ""))
-        self.edit_spouse_fio_instr.setText(data.get("spouse_fio_instr", ""))
+        spouse_fio = data.get("spouse_fio") or ""
+        self.edit_spouse_fio.setText(spouse_fio)
+        spouse_fio_instr = data.get("spouse_fio_instr") or ""
+        if spouse_fio_instr or not spouse_fio:
+            self.edit_spouse_fio_instr.setText(spouse_fio_instr)
         self.edit_spouse_birth.setText(data.get("spouse_birth_date", ""))
         self.edit_spouse_place.setText(data.get("spouse_birth_place", ""))
         self.edit_spouse_addr.setText(data.get("spouse_address", ""))
@@ -845,6 +866,26 @@ class InquiryGeneratorPanel(QWidget):
         self.edit_marriage_date.clear()
 
         self._fill_default_manager_values()
+
+    def _confirm_clear_fields(self):
+        has_any = any(
+            w.text().strip() for w in (
+                self.edit_case_no, self.edit_debtor_fio, self.edit_court_name,
+                self.edit_debtor_addr, self.edit_debtor_snils, self.edit_debtor_inn,
+            )
+        ) or bool(self.creditor_rows)
+        if not has_any:
+            self.clear_fields()
+            return
+        reply = QMessageBox.question(
+            self,
+            "Очистить форму?",
+            "Очистить все заполненные поля и список кредиторов?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            self.clear_fields()
 
     def _fill_default_manager_values(self):
         """Fills financial manager fields with user default values from settings."""
@@ -975,9 +1016,16 @@ class InquiryGeneratorPanel(QWidget):
                 templates_dir=templates_dir,
                 progress_callback=emit_progress,
                 region_id=region_id,
+                is_cancelled=is_cancelled,
             )
 
         def on_success(res):
+            if res and res.get("cancelled"):
+                QMessageBox.information(
+                    self, "Операция отменена",
+                    f"Формирование запросов остановлено. Успело создаться файлов: {res.get('files_count', 0)}."
+                )
+                return
             if not res or not res.get("files_count"):
                 QMessageBox.warning(
                     self, "Ничего не сформировано",

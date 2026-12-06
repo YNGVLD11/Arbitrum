@@ -1,7 +1,10 @@
 import os
 import json
 import shutil
+import subprocess
+import shiboken6
 from PySide6.QtCore import Qt, QSettings, QStandardPaths, Signal, QTimer
+from PySide6.QtGui import QPixmap, QPainter, QColor
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QLineEdit, QTextEdit, QFileDialog, QRadioButton, QButtonGroup,
@@ -20,6 +23,85 @@ from core.database import DatabaseManager
 from core.logging_setup import get_logger
 
 logger = get_logger(__name__)
+
+
+class _SignatureThumbLabel(QLabel):
+    """Миниатюра факсимиле подписи в пунктирной рамке.
+
+    При наведении мягко осветляется, при клике открывает изображение подписи.
+    """
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("signatureThumb")
+        self.setAlignment(Qt.AlignCenter)
+        self.setFixedSize(164, 72)
+        self._pixmap: QPixmap | None = None
+        self._hovered = False
+        self._has_signature = False
+        self.setProperty("hasSignature", False)
+        self.setText("Нет подписи")
+
+    def set_signature_path(self, path: str | None) -> None:
+        if path and os.path.exists(path):
+            pix = QPixmap(path)
+            if not pix.isNull():
+                self._pixmap = pix
+                self._has_signature = True
+                self.setProperty("hasSignature", True)
+                self.setText("")
+                self.setCursor(Qt.PointingHandCursor)
+                self.setToolTip("Нажмите, чтобы открыть изображение подписи")
+                repolish(self)
+                self.update()
+                return
+        self._pixmap = None
+        self._has_signature = False
+        self._hovered = False
+        self.setProperty("hasSignature", False)
+        self.setText("Нет подписи")
+        self.setCursor(Qt.ArrowCursor)
+        self.setToolTip("")
+        repolish(self)
+        self.update()
+
+    def enterEvent(self, event):
+        if self._has_signature:
+            self._hovered = True
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if self._hovered:
+            self._hovered = False
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._has_signature:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._has_signature or self._pixmap is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        pad = 6
+        avail_w = max(1, self.width() - pad * 2)
+        avail_h = max(1, self.height() - pad * 2)
+        scaled = self._pixmap.scaled(avail_w, avail_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        x = (self.width() - scaled.width()) // 2
+        y = (self.height() - scaled.height()) // 2
+        p.drawPixmap(x, y, scaled)
+        if self._hovered:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 95))
+            p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 5, 5)
+        p.end()
 
 
 def get_default_downloads_dir() -> str:
@@ -262,15 +344,11 @@ class SettingsDialog(QDialog):
         # Пользователь открывал вкладку «Реквизиты АУ»? Влияет на то,
         # будет ли проверка обязательных полей запускаться при сохранении.
         self._manager_tab_visited = False
+        self._pending_sig_path = None
+        self._pending_sig_clear = False
         self._load_regions_from_file()
 
         self._init_ui()
-        for btn in self.findChildren(QPushButton):
-            if btn.parent() is getattr(self, "sidebar_frame", None):
-                continue
-            if btn.text().strip() == "Отмена" or btn.objectName() == "dangerButton":
-                continue
-            btn.setObjectName("primaryButton")
         self._load_values()
 
     def _load_regions_from_file(self):
@@ -402,13 +480,19 @@ class SettingsDialog(QDialog):
     # Page 0: Основные / Сборка отчёта
     # =========================================================================
     def _create_general_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setObjectName("transparentScroll")
+
         page = QWidget()
+        page.setObjectName("transparentPane")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
 
         # Output Dir
-        dir_group = QGroupBox("Папка для сохранения готовых отчётов")
+        dir_group = QGroupBox("Общая папка для сохранения документов")
         dir_layout = QVBoxLayout(dir_group)
         dir_layout.setContentsMargins(14, 12, 14, 12)
         dir_layout.setSpacing(8)
@@ -487,7 +571,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(theme_group)
 
         layout.addStretch()
-        return page
+        scroll.setWidget(page)
+        return scroll
 
     # =========================================================================
     # Page 1: Реквизиты АУ по умолчанию
@@ -635,21 +720,36 @@ class SettingsDialog(QDialog):
         # Группа 4: Факсимиле подписи (необязательно)
         # -------------------------------------------------------------
         sig_group = QGroupBox("Факсимиле подписи (для автоматической вставки в документы)")
-        sig_layout = QVBoxLayout(sig_group)
-        sig_layout.setContentsMargins(14, 12, 14, 12)
-        sig_layout.setSpacing(8)
+        sig_root_layout = QHBoxLayout(sig_group)
+        sig_root_layout.setContentsMargins(14, 12, 14, 12)
+        sig_root_layout.setSpacing(14)
+
+        sig_left = QVBoxLayout()
+        sig_left.setContentsMargins(0, 0, 0, 0)
+        sig_left.setSpacing(8)
 
         self.lbl_sig_status = QLabel("Подпись не загружена")
         self.lbl_sig_status.setObjectName("statusLabel")
-        sig_layout.addWidget(self.lbl_sig_status)
+        self.lbl_sig_status.setWordWrap(True)
+        sig_left.addWidget(self.lbl_sig_status)
 
         sig_btn_layout = QHBoxLayout()
-        self.btn_load_sig = QPushButton("Загрузить скан подписи (.png)...")
+        sig_btn_layout.setSpacing(8)
+
+        self.btn_load_sig = QPushButton("Загрузить...")
         self.btn_load_sig.setObjectName("secondaryButton")
         self.btn_load_sig.setFixedHeight(34)
         self.btn_load_sig.setCursor(Qt.PointingHandCursor)
         self.btn_load_sig.clicked.connect(self._on_load_signature)
         sig_btn_layout.addWidget(self.btn_load_sig)
+
+        self.btn_open_sig = QPushButton("Открыть...")
+        self.btn_open_sig.setObjectName("secondaryButton")
+        self.btn_open_sig.setFixedHeight(34)
+        self.btn_open_sig.setCursor(Qt.PointingHandCursor)
+        self.btn_open_sig.setToolTip("Показать файл подписи в Проводнике")
+        self.btn_open_sig.clicked.connect(self._on_open_signature_in_explorer)
+        sig_btn_layout.addWidget(self.btn_open_sig)
 
         self.btn_clear_sig = QPushButton("Удалить подпись")
         self.btn_clear_sig.setObjectName("secondaryButton")
@@ -659,7 +759,13 @@ class SettingsDialog(QDialog):
         sig_btn_layout.addWidget(self.btn_clear_sig)
         sig_btn_layout.addStretch()
 
-        sig_layout.addLayout(sig_btn_layout)
+        sig_left.addLayout(sig_btn_layout)
+        sig_root_layout.addLayout(sig_left, stretch=1)
+
+        self.sig_thumb = _SignatureThumbLabel(sig_group)
+        self.sig_thumb.clicked.connect(self._on_open_signature_image)
+        sig_root_layout.addWidget(self.sig_thumb, 0, Qt.AlignVCenter)
+
         layout.addWidget(sig_group)
 
         self._refresh_signature_status()
@@ -825,7 +931,7 @@ class SettingsDialog(QDialog):
 
     def _on_region_selected(self, row: int):
         if 0 <= row < len(self.region_keys):
-            # Save previous if needed or load
+            self._save_current_displayed_region()
             reg_key = self.region_keys[row]
             self._display_region(reg_key)
 
@@ -876,9 +982,14 @@ class SettingsDialog(QDialog):
         name, ok = QInputDialog.getText(self, "Новый регион", "Введите название нового региона (например: Омская область):")
         if not ok or not name.strip():
             return
+        self._save_current_displayed_region()
         name_clean = name.strip()
-        # Generate simple ascii key
-        key = f"region_{len(self.regions_data) + 1}"
+        # Generate unique ascii key
+        idx = len(self.regions_data) + 1
+        key = f"region_{idx}"
+        while key in self.regions_data:
+            idx += 1
+            key = f"region_{idx}"
         self.regions_data[key] = {
             "name": name_clean,
             "region_adj": name_clean,
@@ -887,8 +998,9 @@ class SettingsDialog(QDialog):
             "agencies": {}
         }
         self._populate_regions_list()
-        # Select the newly added region
-        self.regions_list.setCurrentRow(len(self.region_keys) - 1)
+        # Select the newly added region (list is sorted alphabetically)
+        if key in self.region_keys:
+            self.regions_list.setCurrentRow(self.region_keys.index(key))
 
     def _on_format_changed(self):
         is_pdf = self.pdf_radio.isChecked()
@@ -938,21 +1050,57 @@ class SettingsDialog(QDialog):
         self.edit_assistant_name.setText(self.app_settings.assistant_name)
         self._refresh_signature_status()
 
-    def _refresh_signature_status(self):
+    def _active_signature_path(self) -> str | None:
         from core.database import get_signature_path
-        sig_path = get_signature_path()
-        if os.path.exists(sig_path):
-            self.lbl_sig_status.setText(f"Подпись загружена ({sig_path})")
+        if self._pending_sig_path and os.path.exists(self._pending_sig_path):
+            return self._pending_sig_path
+        if not self._pending_sig_clear:
+            sig_path = get_signature_path()
+            if os.path.exists(sig_path):
+                return sig_path
+        return None
+
+    def _refresh_signature_status(self):
+        active_path = self._active_signature_path()
+        if self._pending_sig_path and os.path.exists(self._pending_sig_path):
+            self.lbl_sig_status.setText(
+                f"Выбрана новая подпись ({os.path.basename(self._pending_sig_path)}) — нажмите «Сохранить»"
+            )
             self.lbl_sig_status.setProperty("state", "ok")
+            self.btn_open_sig.setEnabled(True)
+            self.btn_clear_sig.setEnabled(True)
+        elif active_path:
+            self.lbl_sig_status.setText(f"Подпись загружена ({active_path})")
+            self.lbl_sig_status.setProperty("state", "ok")
+            self.btn_open_sig.setEnabled(True)
             self.btn_clear_sig.setEnabled(True)
         else:
             self.lbl_sig_status.setText("Подпись не загружена (в документах будет поле для ручной подписи)")
             self.lbl_sig_status.setProperty("state", "muted")
+            self.btn_open_sig.setEnabled(False)
             self.btn_clear_sig.setEnabled(False)
+        self.sig_thumb.set_signature_path(active_path)
         repolish(self.lbl_sig_status)
 
+    def _on_open_signature_in_explorer(self):
+        path = self._active_signature_path()
+        if not path:
+            return
+        try:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка", f"Не удалось открыть Проводник:\n{exc}")
+
+    def _on_open_signature_image(self):
+        path = self._active_signature_path()
+        if not path:
+            return
+        try:
+            os.startfile(os.path.normpath(path))
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка", f"Не удалось открыть изображение:\n{exc}")
+
     def _on_load_signature(self):
-        from core.database import get_signature_path
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Выберите файл подписи (PNG с прозрачным фоном)",
@@ -961,21 +1109,13 @@ class SettingsDialog(QDialog):
         )
         if not path:
             return
-        try:
-            target_path = get_signature_path()
-            shutil.copy2(path, target_path)
-            self._refresh_signature_status()
-        except Exception as e:
-            QMessageBox.critical(self, "Ошибка сохранения подписи", f"Не удалось сохранить подпись:\n{e}")
+        self._pending_sig_path = path
+        self._pending_sig_clear = False
+        self._refresh_signature_status()
 
     def _on_clear_signature(self):
-        from core.database import get_signature_path
-        sig_path = get_signature_path()
-        if os.path.exists(sig_path):
-            try:
-                os.remove(sig_path)
-            except Exception as e:
-                QMessageBox.warning(self, "Ошибка", f"Не удалось удалить файл подписи:\n{e}")
+        self._pending_sig_path = None
+        self._pending_sig_clear = True
         self._refresh_signature_status()
 
     def _browse_dir(self):
@@ -1175,6 +1315,7 @@ class SettingsDialog(QDialog):
         g_layout = QVBoxLayout(upd_group)
         g_layout.setContentsMargins(16, 14, 16, 14)
         g_layout.setSpacing(10)
+        g_layout.setAlignment(Qt.AlignTop)
 
         # Version info
         row_ver = QHBoxLayout()
@@ -1217,12 +1358,12 @@ class SettingsDialog(QDialog):
         self.notes_box = QTextEdit()
         self.notes_box.setReadOnly(True)
         self.notes_box.setPlaceholderText("Описание изменений нового релиза появится здесь...")
-        self.notes_box.setMaximumHeight(160)
+        self.notes_box.setFixedHeight(320)
         self.notes_box.setVisible(False)
         g_layout.addWidget(self.notes_box)
 
-        layout.addWidget(upd_group)
-        layout.addStretch()
+        layout.addWidget(upd_group, 0, Qt.AlignTop)
+        layout.addStretch(1)
 
         self._update_download_url = ""
         self._update_sha256 = ""
@@ -1247,22 +1388,27 @@ class SettingsDialog(QDialog):
     def _forget_thread(self, thread) -> None:
         if thread in self._threads:
             self._threads.remove(thread)
-        thread.deleteLater()
+        if shiboken6.isValid(thread):
+            thread.deleteLater()
 
     def _stop_threads(self) -> None:
         for thread in list(self._threads):
+            if not shiboken6.isValid(thread):
+                if thread in self._threads:
+                    self._threads.remove(thread)
+                continue
             if thread.isRunning():
                 thread.requestInterruption()
                 if not thread.wait(5000):
                     logger.warning("Поток %s не завершился за 5 секунд", type(thread).__name__)
 
+    def done(self, result):
+        self._stop_threads()
+        super().done(result)
+
     def closeEvent(self, event):
         self._stop_threads()
         super().closeEvent(event)
-
-    def reject(self):
-        self._stop_threads()
-        super().reject()
 
     def _start_check_update(self):
         self.btn_check_update.setEnabled(False)
@@ -1279,7 +1425,6 @@ class SettingsDialog(QDialog):
 
     def _on_check_update_finished(self, has_update: bool, new_ver: str, notes: str,
                                   download_url: str, sha256: str = ""):
-        self._keep_thread(self.check_thread)
         self.btn_check_update.setEnabled(True)
         self.btn_check_update.setText("Проверить обновления")
 
@@ -1302,7 +1447,6 @@ class SettingsDialog(QDialog):
             self._set_status("У вас установлена самая последняя версия приложения.", "ok")
 
     def _on_check_update_failed(self, error_msg: str):
-        self._keep_thread(self.check_thread)
         self.btn_check_update.setEnabled(True)
         self.btn_check_update.setText("Проверить обновления")
         self._set_status(f"Не удалось проверить обновления: {error_msg}", "error")
@@ -1396,11 +1540,10 @@ class SettingsDialog(QDialog):
         widget.setFocus()
 
     def _save_values(self):
-        # Валидация обязательных реквизитов АУ. Запускаем её, только если
-        # пользователь открывал вкладку «Реквизиты АУ» или хотя бы одно из
-        # 10 обязательных полей уже заполнено: иначе при первом запуске
-        # пользователь не смог бы просто сменить тему на первой вкладке.
-        if self._manager_tab_visited or self._any_manager_field_filled():
+        # Валидация обязательных реквизитов АУ запускается, только если пользователь
+        # действительно начал заполнять поля управляющего (простой просмотр вкладки
+        # не должен блокировать сохранение темы или папки).
+        if self._any_manager_field_filled():
             missing, invalid = self._validate_manager_fields()
             if missing:
                 self._switch_tab(1)
@@ -1444,7 +1587,21 @@ class SettingsDialog(QDialog):
         self.app_settings.manager_sro_address = self.edit_mgr_sro_addr.text().strip()
         self.app_settings.assistant_name = self.edit_assistant_name.text().strip()
 
-        # 3. Save displayed region & file
+        # 3. Apply pending signature changes only on Save
+        from core.database import get_signature_path
+        sig_target = get_signature_path()
+        if self._pending_sig_path and os.path.exists(self._pending_sig_path):
+            try:
+                shutil.copy2(self._pending_sig_path, sig_target)
+            except Exception as exc:
+                QMessageBox.warning(self, "Ошибка сохранения подписи", f"Не удалось сохранить подпись:\n{exc}")
+        elif self._pending_sig_clear and os.path.exists(sig_target):
+            try:
+                os.remove(sig_target)
+            except Exception as exc:
+                QMessageBox.warning(self, "Ошибка", f"Не удалось удалить файл подписи:\n{exc}")
+
+        # 4. Save displayed region & file
         self._save_current_displayed_region()
         self._save_regions_to_file()
 

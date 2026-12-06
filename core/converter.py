@@ -75,14 +75,15 @@ def _place_page_in_slot(sheet: pypdf.PageObject, page: pypdf.PageObject, slot_in
     slot_index 0: bottom half (Y in [0, A4_HALF_H]), corresponds to left page when rotated.
     slot_index 1: top half (Y in [A4_HALF_H, A4_PORTRAIT_H]), corresponds to right page when rotated.
     """
-    orig_w = float(page.mediabox.width)
-    orig_h = float(page.mediabox.height)
-    rot = getattr(page, 'rotation', 0) % 360
+    # Запекаем метаданные поворота (/Rotate) в контент-поток, иначе merge_page их теряет
+    if getattr(page, 'rotation', 0) % 360 != 0:
+        page.transfer_rotation_to_content()
 
-    pw, ph = (orig_h, orig_w) if rot in (90, 270) else (orig_w, orig_h)
+    pw = float(page.mediabox.width)
+    ph = float(page.mediabox.height)
     is_portrait = (ph >= pw)
 
-    page_copy = pypdf.PageObject.create_blank_page(width=orig_w, height=orig_h)
+    page_copy = pypdf.PageObject.create_blank_page(width=pw, height=ph)
     page_copy.merge_page(page)
 
     y_offset = slot_index * A4_HALF_H
@@ -126,17 +127,17 @@ def add_sheet_2up(writer: pypdf.PdfWriter, left_page=None, right_page=None):
 
 def _normalize_page_to_a4_portrait(page: pypdf.PageObject) -> pypdf.PageObject:
     """Вписывает страницу любого размера (например, US Letter) на лист А4 книжной ориентации."""
-    orig_w = float(page.mediabox.width)
-    orig_h = float(page.mediabox.height)
-    rot = getattr(page, "rotation", 0) % 360
+    if getattr(page, "rotation", 0) % 360 != 0:
+        page.transfer_rotation_to_content()
 
-    pw, ph = (orig_h, orig_w) if rot in (90, 270) else (orig_w, orig_h)
+    pw = float(page.mediabox.width)
+    ph = float(page.mediabox.height)
     # Если страница уже соответствует А4 книжной ориентации с допуском 4 pt — оставляем как есть
-    if abs(pw - A4_PORTRAIT_W) <= 4.0 and abs(ph - A4_PORTRAIT_H) <= 4.0 and rot == 0:
+    if abs(pw - A4_PORTRAIT_W) <= 4.0 and abs(ph - A4_PORTRAIT_H) <= 4.0:
         return page
 
     sheet = pypdf.PageObject.create_blank_page(width=A4_PORTRAIT_W, height=A4_PORTRAIT_H)
-    page_copy = pypdf.PageObject.create_blank_page(width=orig_w, height=orig_h)
+    page_copy = pypdf.PageObject.create_blank_page(width=pw, height=ph)
     page_copy.merge_page(page)
 
     if pw > ph:

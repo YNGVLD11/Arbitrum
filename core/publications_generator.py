@@ -297,7 +297,9 @@ def generate_efrsb_doc(debtor_data: dict, manager_settings, output_path: str):
     mgr_inn = getattr(manager_settings, "manager_inn", "") or ""
     mgr_snils = getattr(manager_settings, "manager_snils", "") or ""
     mgr_addr = getattr(manager_settings, "manager_corr_address", "") or ""
-    mgr_sro = getattr(manager_settings, "manager_sro", "") or 'Саморегулируемая межрегиональная общественная организация "Ассоциация антикризисных управляющих"'
+    mgr_sro = getattr(manager_settings, "manager_sro", "") or ""
+    approved_verb = "утверждена" if _is_female_fio(mgr_fio) else "утвержден"
+    sro_suffix = f" — член {mgr_sro}" if mgr_sro else ""
 
     # Заголовок
     p_title = doc.add_paragraph()
@@ -315,8 +317,8 @@ def generate_efrsb_doc(debtor_data: dict, manager_settings, output_path: str):
         f"СНИЛС: {snils}, ИНН: {inn}, адрес регистрации по месту жительства: {address}) "
         f"признан(а) несостоятельным(ой) (банкротом) и введена процедура реализации имущества гражданина.",
 
-        f"Финансовым управляющим утверждена {mgr_fio} (ИНН {mgr_inn}, СНИЛС {mgr_snils}, "
-        f"телефон: {mgr_phone}, эл. почта: {mgr_email}) — член {mgr_sro}.",
+        f"Финансовым управляющим {approved_verb} {mgr_fio} (ИНН {mgr_inn}, СНИЛС {mgr_snils}, "
+        f"телефон: {mgr_phone}, эл. почта: {mgr_email}){sro_suffix}.",
 
         f"Реестр требований кредиторов подлежит закрытию по истечении двух месяцев с даты опубликования "
         f"сообщения о введении реализации имущества {debtor_fio_gen} в газете «Коммерсантъ».",
@@ -394,18 +396,24 @@ def generate_consent_doc(debtor_data: dict, manager_settings, output_path: str):
     if leftover:
         logger.warning("Незаполненные плейсхолдеры в согласии АУ: %s", sorted(leftover))
 
-    # Подпись — только пользовательская. В шаблоне факсимиле нет.
+    # Подпись — только пользовательская. Удаляем возможное встроенное изображение из шаблона.
+    from docx.oxml.ns import qn
     from core.database import get_signature_path
 
     user_sig_path = get_signature_path()
-    if os.path.exists(user_sig_path) and doc.tables:
+    if doc.tables:
         t = doc.tables[0]
         if len(t.rows) > 0 and len(t.rows[0].cells) > 0:
             sig_cell = t.rows[0].cells[0]
-            try:
-                run = sig_cell.paragraphs[0].add_run()
-                run.add_picture(user_sig_path, width=Cm(SIGNATURE_WIDTH_CM))
-            except Exception:
-                logger.warning("Не удалось вставить подпись в согласие АУ", exc_info=True)
+            for drawing in list(sig_cell._tc.iter(qn("w:drawing"))):
+                parent = drawing.getparent()
+                if parent is not None:
+                    parent.remove(drawing)
+            if os.path.exists(user_sig_path):
+                try:
+                    run = sig_cell.paragraphs[0].add_run()
+                    run.add_picture(user_sig_path, width=Cm(SIGNATURE_WIDTH_CM))
+                except Exception:
+                    logger.warning("Не удалось вставить подпись в согласие АУ", exc_info=True)
 
     doc.save(output_path)

@@ -26,6 +26,9 @@ _RESERVED = {
 MAX_NAME_LEN = 120
 
 
+_VALID_EXT = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+
+
 def safe_filename(name: str, *, max_len: int = MAX_NAME_LEN, default: str = "Документ") -> str:
     """Возвращает имя файла, безопасное для Windows.
 
@@ -37,6 +40,9 @@ def safe_filename(name: str, *, max_len: int = MAX_NAME_LEN, default: str = "Д�
         return default
 
     base, ext = os.path.splitext(raw)
+    if not _VALID_EXT.match(ext):
+        base, ext = raw, ""
+
     base = _ILLEGAL.sub("_", base)
     base = _WHITESPACE.sub(" ", base).strip(" .")
 
@@ -55,8 +61,127 @@ def safe_filename(name: str, *, max_len: int = MAX_NAME_LEN, default: str = "Д�
 
 
 def safe_dir_name(name: str, *, max_len: int = MAX_NAME_LEN, default: str = "Папка") -> str:
-    """То же, что :func:`safe_filename`, но для каталога (без расширения)."""
-    return safe_filename(name, max_len=max_len, default=default)
+    """То же, что :func:`safe_filename`, но для каталога (без отделения расширения)."""
+    raw = (name or "").strip()
+    if not raw:
+        return default
+
+    cleaned = _ILLEGAL.sub("_", raw)
+    cleaned = _WHITESPACE.sub(" ", cleaned).strip(" .")
+    if not cleaned:
+        return default
+
+    stem = cleaned.split(".")[0].upper()
+    if stem in _RESERVED:
+        cleaned = f"_{cleaned}"
+
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip(" .")
+
+    return cleaned or default
+
+
+def format_debtor_initials(full_name: str) -> str:
+    """Преобразует «Иванов Иван Иванович» -> «Иванов И.И.»."""
+    parts = [p for p in (full_name or "").strip().split() if p]
+    if not parts:
+        return "Должник"
+    surname = parts[0]
+    if len(parts) >= 3:
+        return f"{surname} {parts[1][0].upper()}.{parts[2][0].upper()}."
+    if len(parts) == 2:
+        return f"{surname} {parts[1][0].upper()}."
+    return surname
+
+
+def build_doc_filename(
+    doc_title: str,
+    debtor_fio: str = "",
+    ext: str = ".docx",
+    date_str: str = "",
+) -> str:
+    """Единый формат имени файла: «Тип документа (Фамилия И.О.).ext» или с датой."""
+    title = (doc_title or "Документ").strip()
+    ext_norm = ext if (not ext or ext.startswith(".")) else f".{ext}"
+    parts = [title]
+    if date_str:
+        parts.append(f"— {date_str.strip()}")
+    if debtor_fio and debtor_fio.strip():
+        parts.append(f"({format_debtor_initials(debtor_fio)})")
+    raw = " ".join(parts) + ext_norm
+    return safe_filename(raw, default=f"Документ{ext_norm}")
+
+
+def unique_filepath(directory: str, filename: str) -> str:
+    """Возвращает свободный путь в каталоге, добавляя « (2)», « (3)» при совпадении имени."""
+    safe = safe_filename(filename)
+    candidate = os.path.join(directory, safe)
+    if not os.path.exists(candidate):
+        return candidate
+    base, ext = os.path.splitext(safe)
+    counter = 2
+    while True:
+        candidate = os.path.join(directory, f"{base} ({counter}){ext}")
+        if not os.path.exists(candidate):
+            return candidate
+        counter += 1
+
+
+def debtor_folder_name(full_name: str, case_number: str = "") -> str:
+    """Единое имя папки должника: «Иванов И.И. (А40-12345-2026)» или «Иванов И.И»."""
+    initials = format_debtor_initials(full_name)
+    case_clean = re.sub(r"[/\\]+", "-", (case_number or "").strip())
+    if case_clean:
+        raw = f"{initials} ({case_clean})"
+    else:
+        raw = initials
+    return safe_dir_name(raw, default="Должник")
+
+
+def get_debtor_dir(
+    base_out_dir: str,
+    full_name: str,
+    case_number: str = "",
+    subfolder: str = "",
+    create: bool = True,
+) -> str:
+    """Возвращает путь к единой папке должника (или её подпапке) и создаёт при необходимости."""
+    folder = debtor_folder_name(full_name, case_number)
+    target = os.path.join(base_out_dir, folder)
+    if subfolder:
+        target = os.path.join(target, safe_dir_name(subfolder, default="Документы"))
+    if create:
+        os.makedirs(target, exist_ok=True)
+    return target
+
+
+def rename_debtor_dir_if_exists(
+    base_out_dir: str,
+    old_name: str,
+    old_case: str,
+    new_name: str,
+    new_case: str,
+) -> tuple[bool, str]:
+    """Переименовывает папку должника, если изменились ФИО или номер дела.
+
+    Возвращает ``(renamed, info)``:
+      * ``(True, new_dir)`` — папка успешно переименована;
+      * ``(False, "")`` — переименование не требуется (имя не менялось или старой папки нет);
+      * ``(False, error_text)`` — не удалось переименовать (например, файл открыт в Word).
+    """
+    if not base_out_dir or not os.path.isdir(base_out_dir):
+        return False, ""
+    old_dir = get_debtor_dir(base_out_dir, old_name, old_case, create=False)
+    new_dir = get_debtor_dir(base_out_dir, new_name, new_case, create=False)
+    if os.path.normcase(old_dir) == os.path.normcase(new_dir):
+        return False, ""
+    if not os.path.isdir(old_dir) or os.path.exists(new_dir):
+        return False, ""
+    try:
+        os.rename(old_dir, new_dir)
+        return True, new_dir
+    except OSError as exc:
+        return False, str(exc)
 
 
 # Кодировки, которые реально встречаются в файлах, подготовленных в Windows:

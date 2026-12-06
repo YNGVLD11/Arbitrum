@@ -3,12 +3,13 @@ import os
 import hashlib
 import shutil
 import tempfile
+from datetime import datetime
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QFont, QPainterPath, QFontDatabase
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QListWidget, QTextEdit, QSplitter, QFrame,
-    QMessageBox, QFileDialog
+    QMessageBox
 )
 from docx import Document
 from docx.shared import Cm
@@ -16,8 +17,9 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from core.docx_render import replace_placeholders
 from core.logging_setup import get_logger
-from core.paths import safe_filename
+from core.paths import get_debtor_dir, build_doc_filename, unique_filepath
 from core.publications_generator import format_short_fio
+from ui.inquiry_success_dialog import InquirySuccessDialog
 from ui.settings_dialog import AppSettings
 from ui.themes import get_app_icon
 
@@ -335,8 +337,6 @@ class MotionAttachDialog(QDialog):
 
     def _generate_docx(self):
         p = self._build_text_parts()
-        surname = p["debtor_fio"].split()[0] if p["debtor_fio"].split() else "Должник"
-        default_name = safe_filename(f"Ходатайство_о_приобщении_{surname}.docx")
         base_dir = self.settings.resolve_output_dir()
         if not base_dir:
             QMessageBox.critical(
@@ -345,16 +345,14 @@ class MotionAttachDialog(QDialog):
             )
             return
 
-        save_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Сохранить ходатайство",
-            os.path.join(base_dir, default_name),
-            "Документ Word (*.docx)"
+        case_clean = "" if p["case_num"] == "___" else p["case_num"]
+        debtor_fio = "" if p["debtor_fio"] == "___" else p["debtor_fio"]
+        target_dir = get_debtor_dir(
+            base_dir, debtor_fio or "Должник", case_clean, subfolder="Ходатайства", create=True
         )
-        if not save_path:
-            return
-        if not save_path.lower().endswith(".docx"):
-            save_path += ".docx"
+        today_str = datetime.now().strftime("%d.%m.%Y")
+        filename = build_doc_filename("Ходатайство о приобщении", debtor_fio, ".docx", date_str=today_str)
+        save_path = unique_filepath(target_dir, filename)
 
         try:
             tpl_path = _motion_template_path()
@@ -398,8 +396,23 @@ class MotionAttachDialog(QDialog):
             _insert_signature(doc, self._sig_path)
 
             doc.save(save_path)
-            QMessageBox.information(self, "Готово", f"Ходатайство сохранено:\n{save_path}")
+            dlg = InquirySuccessDialog(
+                output_dir=target_dir,
+                inquiries_count=1,
+                parent=self,
+                title_text="Ходатайство успешно сформировано!",
+                subtitle_text=f"Файл сохранён: {os.path.basename(save_path)}",
+            )
+            dlg.setWindowTitle("Ходатайство сформировано — Арбитрум")
+            dlg.exec()
             self.accept()
+        except PermissionError:
+            logger.warning("Файл ходатайства занят другой программой: %s", save_path)
+            QMessageBox.warning(
+                self, "Файл занят",
+                "Не удалось сохранить ходатайство: файл открыт в другой программе (Word).\n"
+                "Закройте его и попробуйте снова."
+            )
         except Exception as e:  # noqa: BLE001 - сообщаем пользователю, а не падаем
             logger.exception("Не удалось сформировать ходатайство")
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить документ:\n{e}")

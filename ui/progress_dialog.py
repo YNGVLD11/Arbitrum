@@ -11,15 +11,22 @@ class BuildProgressDialog(QDialog):
     """
     cancel_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, heading: str = "Формирование единого PDF-документа"):
         super().__init__(parent)
+        self._heading = heading
         self.setWindowTitle("Сборка отчёта...")
         self.setWindowIcon(get_app_icon())
         self.setWindowModality(Qt.ApplicationModal)
-        self.setFixedSize(460, 200)
+        self.setMinimumWidth(460)
+        self.setMinimumHeight(190)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint & ~Qt.WindowCloseButtonHint)
 
         self._init_ui()
+
+    def set_heading(self, text: str):
+        self._heading = text
+        if hasattr(self, "title_lbl"):
+            self.title_lbl.setText(text)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -32,8 +39,9 @@ class BuildProgressDialog(QDialog):
         icon_lbl.setObjectName("iconLabel")
         header_layout.addWidget(icon_lbl)
 
-        self.title_lbl = QLabel("Формирование единого PDF-документа")
+        self.title_lbl = QLabel(self._heading)
         self.title_lbl.setObjectName("dialogTitle")
+        self.title_lbl.setWordWrap(True)
         header_layout.addWidget(self.title_lbl, stretch=1)
         layout.addLayout(header_layout)
 
@@ -69,6 +77,14 @@ class BuildProgressDialog(QDialog):
 
     def update_progress(self, percent: int, message: str):
         self.set_progress(percent, message)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            if self.cancel_btn.isEnabled():
+                self._on_cancel()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _on_cancel(self):
         self.cancel_btn.setEnabled(False)

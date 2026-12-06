@@ -278,12 +278,14 @@ class DocumentPreviewPanel(QFrame):
             self.image_lbl.setWordWrap(False)
             self.image_lbl.setText("")
             self.image_lbl.setObjectName("previewPage")
+            repolish(self.image_lbl)
             self.image_lbl.setPixmap(pixmap)
             self.image_lbl.setFixedSize(target_w, target_h)
             self.image_lbl.setScaledContents(True)
             self.shadow_effect.setEnabled(True)
         else:
             self._show_error("Ошибка рендеринга страницы")
+            return
 
         self.page_lbl.setText(f"{self.current_page + 1} / {self.total_pages}")
         self.meta_lbl.setText(f"{orient_str}{rot_suffix} • {int(self.zoom_factor * 100)}%")
@@ -333,9 +335,6 @@ class DocumentPreviewPanel(QFrame):
             self._resize_timer.start()
 
     def mousePressEvent(self, event):
-        main_win = self.window()
-        if hasattr(main_win, "file_list_panel"):
-            main_win.file_list_panel.clear_selection()
         super().mousePressEvent(event)
 
     def shutdown(self):

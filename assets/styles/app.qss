@@ -186,6 +186,21 @@ QPushButton#primaryButton:pressed {
     background-color: @accent_pressed;
 }
 
+QPushButton#primaryButton:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
+QPushButton,
+QPushButton:focus,
+QRadioButton,
+QRadioButton:focus,
+QCheckBox,
+QCheckBox:focus {
+    outline: none;
+}
+
 QPushButton#mainBuildButton {
     background-color: @accent;
     color: @text_on_accent;
@@ -234,6 +249,13 @@ QPushButton#rowDelBtn:hover {
     border-color: @danger_border_hover;
 }
 
+QPushButton#dangerButton:disabled,
+QPushButton#rowDelBtn:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
 QPushButton#toolIconBtn,
 QPushButton#iconButton {
     background-color: @surface;
@@ -249,6 +271,13 @@ QPushButton#toolIconBtn:hover,
 QPushButton#iconButton:hover {
     background-color: @surface_hover;
     border-color: @btn_border_hover;
+}
+
+QPushButton#toolIconBtn:disabled,
+QPushButton#iconButton:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
 }
 
 QPushButton#previewNavBtn {
@@ -269,6 +298,12 @@ QPushButton#previewNavBtn:hover {
     border-color: @btn_border_hover;
 }
 
+QPushButton#previewNavBtn:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
 /* ------------------------------------------------ переключатели и флажки --- */
 
 QRadioButton,
@@ -279,6 +314,11 @@ QCheckBox {
     spacing: @space_10;
     background: transparent;
     padding: @pad_checkbox;
+}
+
+QRadioButton:disabled,
+QCheckBox:disabled {
+    color: @text_disabled;
 }
 
 QRadioButton::indicator,
@@ -484,6 +524,91 @@ QLineEdit#formLineEdit[invalid="true"] {
     border: @border_w solid @danger_text;
     background-color: @danger_bg;
 }
+
+QLineEdit:disabled,
+QLineEdit#formLineEdit:disabled,
+QTextEdit:disabled,
+QPlainTextEdit:disabled,
+QComboBox:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
+QGroupBox:disabled {
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
+QGroupBox:disabled::title {
+    color: @text_disabled;
+}
+
+QDateEdit {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @pad_input_compact;
+    color: @text;
+    font-size: @fs_base;
+    min-height: @input_min_h;
+}
+
+QDateEdit:focus {
+    border: @border_w solid @accent;
+}
+
+QDateEdit:disabled {
+    background-color: @btn_bg_disabled;
+    color: @text_disabled;
+    border-color: @border_soft;
+}
+
+QDateEdit::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 26px;
+    border-left: @border_w solid @border_soft;
+    border-top-right-radius: @radius;
+    border-bottom-right-radius: @radius;
+    background-color: @surface_2;
+}
+
+QDateEdit::down-arrow {
+    image: url("@icons_dir/arrow_down_dark.png");
+    width: 12px;
+    height: 12px;
+}
+
+QCalendarWidget QWidget {
+    background-color: @surface;
+    color: @text;
+}
+
+QCalendarWidget QWidget#qt_calendar_navigationbar {
+    background-color: @surface_2;
+    border-bottom: @border_w solid @border_soft;
+}
+
+QCalendarWidget QToolButton {
+    background-color: transparent;
+    color: @text_strong;
+    font-weight: 600;
+    border: none;
+    border-radius: @radius;
+    padding: 4px 8px;
+}
+
+QCalendarWidget QToolButton:hover {
+    background-color: @surface_hover;
+}
+
+QCalendarWidget QAbstractItemView:enabled {
+    background-color: @surface;
+    color: @text;
+    selection-background-color: @accent;
+    selection-color: @text_on_accent;
+}
 /* ------------------------------------------------------------- типографика -- */
 
 /* Роли текста: виджеты задают только objectName, размеры и цвета — здесь. */
@@ -545,7 +670,8 @@ QLabel#formSectionHeader {
     font-size: @fs_sm;
     font-weight: 700;
     color: @accent_text;
-    padding-top: @space_4;
+    margin-top: 14px;
+    padding-top: 0px;
     padding-bottom: @space_2;
 }
 
@@ -847,6 +973,13 @@ QPushButton#compactButton:hover {
     background-color: @surface_hover;
     border-color: @border_hover;
     color: @text;
+}
+
+/* Пока идёт распознавание паспорта кнопка заблокирована */
+QPushButton#compactButton:disabled {
+    color: @text_muted;
+    background-color: @surface;
+    border-color: @border;
 }
 
 QTextEdit#scriptTextEdit {
@@ -1227,4 +1360,20 @@ QPushButton#settingsNavButton[active="true"] {
     background-color: @selection_bg;
     color: @selection_text;
     font-weight: 700;
+}
+
+/* ------------------------------------------- настройки: миниатюра подписи --- */
+
+QLabel#signatureThumb {
+    background-color: @surface_2;
+    border: 1px dashed @border;
+    border-radius: @radius;
+    color: @text_subtle;
+    font-size: @fs_xs;
+    padding: 4px;
+}
+
+QLabel#signatureThumb[hasSignature="true"]:hover {
+    border-color: @accent;
+    background-color: @surface;
 }

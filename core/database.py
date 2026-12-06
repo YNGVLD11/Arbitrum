@@ -7,7 +7,8 @@ import sys
 import tempfile
 import threading
 import zipfile
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional
 
 from core.logging_setup import get_logger
 
@@ -156,8 +157,9 @@ class DatabaseManager:
         except Exception:
             pass  # Не блокируем запуск в случае неожиданных проблем с правами
 
-    def _get_connection(self) -> sqlite3.Connection:
-        """Создание и настройка подключения к SQLite."""
+    @contextmanager
+    def _get_connection(self) -> Iterator[sqlite3.Connection]:
+        """Контекстный менеджер подключения к SQLite с обязательным закрытием."""
         conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -168,7 +170,14 @@ class DatabaseManager:
             conn.execute("PRAGMA busy_timeout = 5000;")
         except sqlite3.Error:
             logger.warning("Не удалось включить WAL для %s", self.db_path, exc_info=True)
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_tables(self) -> None:
         """
@@ -549,15 +558,12 @@ class DatabaseManager:
             fd, temp_db_path = tempfile.mkstemp(suffix=".db")
             os.close(fd)
             try:
-                src_conn = self._get_connection()
-                try:
+                with self._get_connection() as src_conn:
                     bck_conn = sqlite3.connect(temp_db_path)
                     try:
                         src_conn.backup(bck_conn)
                     finally:
                         bck_conn.close()
-                finally:
-                    src_conn.close()
 
                 with zipfile.ZipFile(zip_filepath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     zf.write(temp_db_path, arcname="arbitrum.db")
@@ -585,15 +591,12 @@ class DatabaseManager:
             os.makedirs(target_dir, exist_ok=True)
 
         with self._lock:
-            src_conn = self._get_connection()
-            try:
+            with self._get_connection() as src_conn:
                 dst_conn = sqlite3.connect(target_filepath)
                 try:
                     src_conn.backup(dst_conn)
                 finally:
                     dst_conn.close()
-            finally:
-                src_conn.close()
 
     def restore_backup(self, zip_filepath: str) -> int:
         """
@@ -646,16 +649,40 @@ class DatabaseManager:
                     os.makedirs(parent_dir, exist_ok=True)
 
                 with self._lock:
-                    # Создаем аварийный backup на случай непредвиденных сбоев
+                    # Создаем аварийный backup через SQLite backup API (с учётом WAL)
                     if os.path.exists(self.db_path):
                         bak_path = self.db_path + ".bak"
                         try:
-                            shutil.copy2(self.db_path, bak_path)
+                            cur_conn = sqlite3.connect(self.db_path, timeout=10)
+                            bak_conn = sqlite3.connect(bak_path)
+                            try:
+                                cur_conn.backup(bak_conn)
+                            finally:
+                                bak_conn.close()
+                                cur_conn.close()
                         except Exception:
-                            pass
+                            try:
+                                shutil.copy2(self.db_path, bak_path)
+                            except Exception:
+                                pass
 
-                    # Перезаписываем файл
-                    shutil.copy2(temp_extracted, self.db_path)
+                    # Безопасное восстановление для WAL-режима через SQLite backup API:
+                    # исключает рассинхронизацию и порчу БД из-за старых файлов -wal/-shm.
+                    try:
+                        src_conn = sqlite3.connect(temp_extracted, timeout=10)
+                        dst_conn = sqlite3.connect(self.db_path, timeout=10)
+                        try:
+                            src_conn.backup(dst_conn)
+                        finally:
+                            dst_conn.close()
+                            src_conn.close()
+                    except sqlite3.DatabaseError:
+                        # Если текущая БД повреждена, удаляем её вместе с WAL/SHM и копируем файл целиком
+                        for suffix in ("-wal", "-shm", ""):
+                            p = self.db_path + suffix
+                            if os.path.exists(p):
+                                os.remove(p)
+                        shutil.copy2(temp_extracted, self.db_path)
 
                 # Инициализируем/обновляем таблицы вне блокировки self._lock (так как _init_tables берет lock сама)
                 self._init_tables()

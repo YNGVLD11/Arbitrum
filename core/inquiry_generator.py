@@ -18,7 +18,6 @@ TEMPLATES_CONFIG = [
     {"id": "gibdd", "name": "ГИБДД", "file": "в_ГИБДД_должник_РИ.docx"},
     {"id": "gims", "name": "ГИМС", "file": "в_ГИМС_должник_супруг_РИ.docx"},
     {"id": "gostekhnadzor", "name": "Гостехнадзор", "file": "в_Гостехнадзор_должник_супруг_РИ.docx"},
-    {"id": "egrn", "name": "ЕГРН", "file": "в_ЕГРН_(сокращенный)_должник_супруг_РИ.docx"},
     {"id": "zags", "name": "ЗАГС", "file": "в_ЗАГС_РИ.docx"},
     {"id": "ifns", "name": "ИФНС", "file": "в_ИФНС_должник_супруг_РИ.docx"},
     {"id": "rosaviation", "name": "Росавиация", "file": "в_Росавиацию_должник_супруг_РИ.docx"},
@@ -96,13 +95,17 @@ def calc_3_years_ago(date_str: str) -> str:
                 dt = datetime(y - 3, mth, d)
                 return dt.strftime("%d.%m.%Y")
             except ValueError:
-                return f"{d:02d}.{mth:02d}.{y-3}"
+                if mth == 2 and d == 29:
+                    return f"28.02.{y - 3:04d}"
+                return f"{d:02d}.{mth:02d}.{y - 3:04d}"
     now = datetime.now()
     try:
         dt = datetime(now.year - 3, now.month, now.day)
         return dt.strftime("%d.%m.%Y")
     except ValueError:
-        return f"{now.day:02d}.{now.month:02d}.{now.year-3}"
+        if now.month == 2 and now.day == 29:
+            return f"28.02.{now.year - 3:04d}"
+        return f"{now.day:02d}.{now.month:02d}.{now.year - 3:04d}"
 
 
 def format_russian_date_words(date_str: str = "") -> str:
@@ -173,34 +176,54 @@ def replace_tokens_in_cell(cell, tag_map: Dict[str, str], font_name: str = "Time
 
 
 _REGIONS_CACHE = None
+_REGIONS_CACHE_KEY = None
+
 
 def get_regions_dict() -> dict:
-    """Loads and caches the regions database from regions.json (AppData or assets)."""
-    global _REGIONS_CACHE
-    if _REGIONS_CACHE is not None:
-        return _REGIONS_CACHE
+    """Loads and caches the regions database from regions.json, reloading on file change."""
+    global _REGIONS_CACHE, _REGIONS_CACHE_KEY
 
     from core.database import get_regions_json_path
     json_path = get_regions_json_path()
+    mtime = None
+    if os.path.exists(json_path):
+        try:
+            mtime = os.path.getmtime(json_path)
+        except OSError:
+            mtime = None
+
+    cache_key = (json_path, mtime)
+    if _REGIONS_CACHE is not None and _REGIONS_CACHE_KEY == cache_key:
+        return _REGIONS_CACHE
+
     if os.path.exists(json_path):
         try:
             with open(json_path, "r", encoding="utf-8") as f:
                 _REGIONS_CACHE = json.load(f)
+                _REGIONS_CACHE_KEY = cache_key
                 return _REGIONS_CACHE
         except Exception:
             pass
     _REGIONS_CACHE = {}
+    _REGIONS_CACHE_KEY = cache_key
     return _REGIONS_CACHE
 
 
 def _keyword_regex(keyword: str) -> re.Pattern:
-    """Ключевое слово как отдельное слово, а не подстрока.
+    """Ключевое слово как начало слова, а не произвольная подстрока.
 
     Раньше «омск» находился внутри «Томск», и запросы для Томска уходили
-    в Омскую область. Границы слова решают это, а длинные ключи
-    проверяются раньше коротких.
+    в Омскую область. Левая граница слова исключает такие совпадения, а
+    допустимое окончание справа (для ключей длиной от 4 символов) позволяет
+    матчить основы и падежные формы из regions.json («кемеров» -> «Кемеровской»,
+    «петербург» -> «Санкт-Петербурга»). Короткие слова (<= 3 символов, например
+    «обь», «ува», «уфа») матчатся строго целиком, чтобы не цеплять «объект»
+    или «уважаемый».
     """
-    return re.compile(r"(?<![\w-])" + re.escape(keyword.lower()) + r"(?![\w-])")
+    kw = keyword.lower()
+    if len(kw) <= 3:
+        return re.compile(r"(?<![а-яёa-z0-9])" + re.escape(kw) + r"(?![а-яёa-z0-9])")
+    return re.compile(r"(?<![а-яёa-z0-9])" + re.escape(kw) + r"[а-яё]{0,5}(?![а-яёa-z0-9])")
 
 
 def detect_region_info(address: str, court_name: str) -> dict:
@@ -218,15 +241,18 @@ def detect_region_info(address: str, court_name: str) -> dict:
     if not txt.strip():
         return {}
 
-    # Собираем все совпадения: (длина ключа, id региона, данные).
+    # Собираем лучшее (самое длинное) совпадение для каждого региона:
+    # (длина ключа, id региона, данные).
     matches = []
     for reg_id, reg_data in regions.items():
+        best_reg_len = 0
         for keyword in reg_data.get("keywords", []):
             if not keyword:
                 continue
-            if _keyword_regex(keyword).search(txt):
-                matches.append((len(keyword), reg_id, reg_data))
-                break
+            if len(keyword) > best_reg_len and _keyword_regex(keyword).search(txt):
+                best_reg_len = len(keyword)
+        if best_reg_len > 0:
+            matches.append((best_reg_len, reg_id, reg_data))
 
     if not matches:
         return {}
@@ -424,23 +450,22 @@ def generate_single_inquiry(
             else:
                 c.text = f"{debtor_fio}\n{debtor_address}"
 
-    # B) в_ЕГРН_(сокращенный)_должник_супруг_РИ.docx
-    if "ЕГРН" in base_name and not has_spouse:
-        while len(doc.tables) > 3:
-            t = doc.tables[3]
-            t_elem = t._tbl
-            t_elem.getparent().remove(t_elem)
-        while len(doc.paragraphs) > 3:
-            delete_paragraph(doc.paragraphs[3])
-
     # C) в_ССП_РИ.docx
     if "в_ССП" in base_name:
         for p in doc.paragraphs:
             if "переданных " in p.text and "для исполнения" in p.text:
                 debtor_instr = debtor_fio_instr or debtor_fio
-                p.text = re.sub(r'переданных [^для]+? для исполнения', f'переданных {debtor_instr} для исполнения', p.text)
+                p.text = re.sub(
+                    r'переданных .+? для исполнения',
+                    lambda _: f'переданных {debtor_instr} для исполнения',
+                    p.text,
+                )
             if "в отношении " in p.text and "и направить" in p.text:
-                p.text = re.sub(r'в отношении [^и]+?, и направить', f'в отношении {debtor_fio_gen}, и направить', p.text)
+                p.text = re.sub(
+                    r'в отношении .+?, и направить',
+                    lambda _: f'в отношении {debtor_fio_gen}, и направить',
+                    p.text,
+                )
 
     # D) запрос в УВМ.docx
     if "в УВМ" in base_name:
@@ -682,6 +707,7 @@ def generate_inquiries(
     templates_dir: str,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     region_id: Optional[str] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Формирует запросы по выбранным шаблонам.
 
@@ -689,11 +715,12 @@ def generate_inquiries(
     регион определяется по адресу должника; при неудаче используются пустые
     адресаты, а в ``warnings`` попадает предупреждение.
     """
-    debtor_fio = data.get("debtor_fio", "Должник").strip()
-    safe_name = re.sub(r'[^\w\s\-]', '', debtor_fio).replace(' ', '_') or "Должник"
-    folder_name = f"Запросы_{safe_name}"
-    target_dir = os.path.join(output_base_dir, folder_name)
-    os.makedirs(target_dir, exist_ok=True)
+    debtor_fio = (data.get("debtor_fio") or "Должник").strip()
+    case_number = (data.get("case_number") or "").strip()
+    from core.paths import get_debtor_dir, build_doc_filename
+    target_dir = get_debtor_dir(
+        output_base_dir, debtor_fio, case_number, subfolder="Запросы", create=True
+    )
 
     selected_configs = [t for t in TEMPLATES_CONFIG if t["id"] in selected_template_ids]
     total = len(selected_configs) or 1
@@ -709,7 +736,12 @@ def generate_inquiries(
             "Выберите регион или проверьте адрес должника."
         )
 
+    cancelled = False
     for i, cfg in enumerate(selected_configs):
+        if is_cancelled and is_cancelled():
+            cancelled = True
+            warnings.append("Формирование запросов отменено пользователем.")
+            break
         if progress_callback:
             percent = int((i / total) * 100)
             progress_callback(percent, f"Формирование: {cfg['name']}...")
@@ -720,18 +752,23 @@ def generate_inquiries(
             warnings.append(f"Шаблон не найден: {tmpl_file}")
             continue
 
-        out_name = f"{safe_name}_{tmpl_file}"
+        agency_label = cfg["name"].replace(" / ", " и ").replace("/", " и ")
+        out_name = build_doc_filename(f"Запрос — {agency_label}", debtor_fio, ".docx")
         out_path = os.path.join(target_dir, out_name)
 
         try:
             generate_single_inquiry(tmpl_path, out_path, data, region_info=region_info)
+        except PermissionError:
+            logger.warning("Файл занят другой программой: %s", out_path)
+            warnings.append(f"{tmpl_file}: файл открыт в другой программе (Word) — закройте его и повторите.")
+            continue
         except Exception as exc:  # noqa: BLE001 - один шаблон не должен валить пачку
             logger.exception("Не удалось сформировать документ по шаблону %s", tmpl_file)
             warnings.append(f"{tmpl_file}: {exc}")
             continue
         generated_files.append(out_path)
 
-    if progress_callback:
+    if progress_callback and not cancelled:
         progress_callback(100, "Формирование запросов завершено!")
 
     return {
@@ -739,6 +776,7 @@ def generate_inquiries(
         "files_count": len(generated_files),
         "files": generated_files,
         "warnings": warnings,
+        "cancelled": cancelled,
     }
 
 

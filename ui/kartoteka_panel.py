@@ -1,12 +1,12 @@
 import html
 import os
-from PySide6.QtCore import Qt, Signal, QDate
+from PySide6.QtCore import Qt, Signal, QDate, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QFrame,
     QFileDialog, QMessageBox, QScrollArea, QSplitter,
     QStackedWidget, QApplication, QCheckBox, QTextEdit, QMenu,
-    QDialog, QFormLayout, QDateEdit
+    QDialog, QFormLayout, QDateEdit, QLineEdit
 )
 from PySide6.QtGui import QIcon
 from core.database import DatabaseManager
@@ -14,10 +14,15 @@ from core.court_parser import parse_court_decision
 from core.deadlines import calculate_deadlines
 from core.debtor_exporter import export_debtor_to_text, parse_debtor_from_text
 from core.publications_generator import (
-    generate_kommersant_doc, generate_efrsb_doc, generate_consent_doc, format_short_fio
+    generate_kommersant_doc, generate_efrsb_doc, generate_consent_doc
 )
 from core.converter import convert_word_to_pdf
-from core.paths import read_text_file as _read_text_file, safe_filename
+from core.paths import (
+    read_text_file as _read_text_file,
+    get_debtor_dir,
+    rename_debtor_dir_if_exists,
+    build_doc_filename,
+)
 from ui.inquiry_success_dialog import InquirySuccessDialog
 from ui.debtor_dialog import DebtorEditDialog
 from ui.kad_dialog import KadDialog
@@ -114,9 +119,23 @@ class KartotekaPanel(QWidget):
         self._init_ui()
         self.refresh_table()
 
+    @staticmethod
+    def _pluralize_records(count: int) -> str:
+        c100 = abs(count) % 100
+        c10 = c100 % 10
+        if 11 <= c100 <= 19:
+            return f"{count} записей"
+        if c10 == 1:
+            return f"{count} запись"
+        if 2 <= c10 <= 4:
+            return f"{count} записи"
+        return f"{count} записей"
+
     def set_theme(self, theme_name: str):
         self.current_theme = theme_name
         self._update_tab_button_styles()
+        if self.selected_debtor:
+            self._render_debtor_deadlines(self.selected_debtor)
 
     def _update_tab_button_styles(self):
         idx = self.right_stack.currentIndex()
@@ -156,7 +175,7 @@ class KartotekaPanel(QWidget):
         self.btn_export_txt = QPushButton("Экспорт", self)
         self.btn_export_txt.setFixedHeight(44)
         self.btn_export_txt.setCursor(Qt.PointingHandCursor)
-        self.btn_export_txt.setToolTip("Экспорт карточки выбранного должника или всей базы данных")
+        self.btn_export_txt.setToolTip("Экспорт карточки выбранного должника в текстовый файл (.txt)")
         self.btn_export_txt.clicked.connect(self._on_export_clicked)
         exp_imp_layout.addWidget(self.btn_export_txt)
 
@@ -185,6 +204,13 @@ class KartotekaPanel(QWidget):
         table_hdr.addStretch()
         table_hdr.addWidget(self.lbl_count)
         table_layout.addLayout(table_hdr)
+
+        self.search_input = QLineEdit(self)
+        self.search_input.setObjectName("formLineEdit")
+        self.search_input.setPlaceholderText("Поиск по ФИО, номеру дела, ИНН или адресу...")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(lambda _text: self._apply_search_filter())
+        table_layout.addWidget(self.search_input)
 
         self.table = QTableWidget(0, 4, self)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -413,10 +439,30 @@ class KartotekaPanel(QWidget):
         main_layout.addWidget(self.splitter, stretch=1)
 
     def refresh_table(self, select_debtor_id: int = None):
-        """Перезагружает список должников из базы данных в таблицу и сохраняет горизонтальную позицию скролла."""
-        self.current_debtors = self.db_manager.get_debtors()
+        """Перезагружает список должников из базы данных в таблицу с учётом фильтра поиска."""
+        self.all_debtors = self.db_manager.get_debtors()
+        self._apply_search_filter(select_debtor_id=select_debtor_id)
+
+    def _apply_search_filter(self, select_debtor_id: int = None):
+        all_rows = getattr(self, "all_debtors", [])
+        query = self.search_input.text().strip().lower() if hasattr(self, "search_input") else ""
+        if query:
+            self.current_debtors = [
+                d for d in all_rows
+                if query in (d.get("full_name") or "").lower()
+                or query in (d.get("case_number") or "").lower()
+                or query in (d.get("address") or "").lower()
+                or query in (d.get("inn") or "").lower()
+                or query in (d.get("snils") or "").lower()
+            ]
+        else:
+            self.current_debtors = list(all_rows)
+
         self.table.setRowCount(0)
-        self.lbl_count.setText(f"{len(self.current_debtors)} записей")
+        if query:
+            self.lbl_count.setText(f"Найдено: {len(self.current_debtors)} из {len(all_rows)}")
+        else:
+            self.lbl_count.setText(self._pluralize_records(len(self.current_debtors)))
 
         target_row = -1
         for row_idx, d in enumerate(self.current_debtors):
@@ -464,6 +510,10 @@ class KartotekaPanel(QWidget):
             self.btn_kad_case.setEnabled(False)
             self.btn_gen_consent.setEnabled(False)
             self.btn_gen_publications.setEnabled(False)
+            self.btn_edit_deadlines.setEnabled(False)
+            self.btn_copy_script.setEnabled(False)
+            for cb, _label in self.script_checkboxes:
+                cb.setEnabled(False)
             return
 
         row = selected_rows[0].row()
@@ -474,6 +524,9 @@ class KartotekaPanel(QWidget):
             self.btn_kad_case.setEnabled(True)
             self.btn_gen_consent.setEnabled(True)
             self.btn_gen_publications.setEnabled(True)
+            self.btn_copy_script.setEnabled(True)
+            for cb, _label in self.script_checkboxes:
+                cb.setEnabled(True)
             self._render_debtor_info(self.selected_debtor)
             self._render_debtor_deadlines(self.selected_debtor)
             self._update_script_message_text()
@@ -488,9 +541,10 @@ class KartotekaPanel(QWidget):
         c = self._deadline_colors()
 
         if not dec_date_str:
+            self.btn_edit_deadlines.setEnabled(False)
             self.deadlines_content.setText(
                 f"<div style='font-size: 13px; color: {c['muted']}; padding: 14px; "
-                f"background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 8px;'>"
+                f"background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 6px;'>"
                 "<b>Дата решения суда не указана в карточке должника.</b><br><br>"
                 "Для автоматического расчета дедлайнов (ЕФРСБ, Коммерсантъ, Запросы) "
                 "нажмите <i>'Редактировать'</i> и укажите дату судебного акта."
@@ -503,7 +557,7 @@ class KartotekaPanel(QWidget):
             self.btn_edit_deadlines.setEnabled(False)
             self.deadlines_content.setText(
                 f"<div style='font-size: 13px; color: {c['danger']}; padding: 14px; "
-                f"background: {c['danger_bg']}; border-radius: 8px;'>"
+                f"background: {c['danger_bg']}; border-radius: 6px;'>"
                 f"Не удалось распознать дату судебного акта: <b>{html.escape(str(dec_date_str))}</b>"
                 "</div>"
             )
@@ -545,7 +599,7 @@ class KartotekaPanel(QWidget):
 
         html_out = f"""
         <div style='font-family: Inter, Segoe UI, sans-serif; background-color: {c['surface']};
-                    border: 1px solid {c['border']}; border-radius: 8px; padding: 16px 18px; color: {c['strong']};'>
+                    border: 1px solid {c['border']}; border-radius: 6px; padding: 16px 18px; color: {c['strong']};'>
             <div style='padding-bottom: 12px; border-bottom: 1px solid {c['border']}; font-size: 13px;'>
                 <span style='color: {c['muted']};'>Дата решения суда:</span>
                 <b style='color: {c['text']};'>{html.escape(str(dl['decision_date']))}</b>
@@ -625,7 +679,7 @@ class KartotekaPanel(QWidget):
         ]
 
         if needed_docs or has_gosuslugi:
-            lines.append("Для написания заявления отправьте пожалуйста фото или скан следующих документов:\n")
+            lines.append("Для написания заявления отправьте, пожалуйста, фото или скан следующих документов:\n")
             for doc in needed_docs:
                 lines.append(f"{doc}")
             lines.append("")
@@ -644,6 +698,8 @@ class KartotekaPanel(QWidget):
             return
         clipboard = QApplication.clipboard()
         clipboard.setText(text)
+        self.btn_copy_script.setText("✓ Скопировано!")
+        QTimer.singleShot(1500, lambda: self.btn_copy_script.setText("Копировать текст"))
 
     def _generate_consent_doc(self):
         if not self.selected_debtor:
@@ -658,30 +714,44 @@ class KartotekaPanel(QWidget):
             return
 
         debtor_fio = self.selected_debtor.get("full_name", "").strip() or "Должник"
-        mgr_fio = getattr(self.settings, "manager_fio", "") or "Арбитражный управляющий"
+        case_number = (self.selected_debtor.get("case_number") or "").strip()
 
-        short_mgr = format_short_fio(mgr_fio) or "АУ"
-        short_debtor = format_short_fio(debtor_fio) or "Должник"
-
-        # Файл: "Заявка АУ {Фамилия и инициалы фин управляющего}_{Фамилия и инициалы фин должника}.docx"
-        filename = f"Заявка АУ {short_mgr}_{short_debtor}.docx"
-        out_path = os.path.join(base_out, safe_filename(filename))
+        target_dir = get_debtor_dir(base_out, debtor_fio, case_number, create=True)
+        filename = build_doc_filename("Согласие АУ", debtor_fio, ".docx")
+        out_path = os.path.join(target_dir, filename)
         pdf_path = os.path.splitext(out_path)[0] + ".pdf"
 
-        try:
-            generate_consent_doc(self.selected_debtor, self.settings, out_path)
+        debtor_snapshot = dict(self.selected_debtor)
+        settings_ref = self.settings
+
+        def task(emit_progress, _is_cancelled):
+            emit_progress(30, "Создание документа согласия АУ...")
+            generate_consent_doc(debtor_snapshot, settings_ref, out_path)
+            emit_progress(65, "Конвертация в PDF...")
             try:
                 convert_word_to_pdf(out_path, pdf_path)
             except Exception:
                 logger.warning("Не удалось конвертировать согласие в PDF: %s", out_path, exc_info=True)
+            emit_progress(100, "Готово!")
+            return 2 if os.path.exists(pdf_path) else 1
 
-            count = 2 if os.path.exists(pdf_path) else 1
-            dlg = InquirySuccessDialog(output_dir=base_out, inquiries_count=count, parent=self)
-            dlg.setWindowTitle("Согласие сформировано - Арбитрум")
+        def on_success(count):
+            dlg = InquirySuccessDialog(
+                output_dir=target_dir,
+                inquiries_count=int(count or 1),
+                parent=self,
+                title_text="Согласие АУ успешно сформировано!",
+                subtitle_text="Заявление-согласие подготовлено и сохранено",
+            )
+            dlg.setWindowTitle("Согласие сформировано — Арбитрум")
             dlg.exec()
-        except Exception as e:
-            logger.exception("Ошибка формирования заявления-согласия")
-            QMessageBox.critical(self, "Ошибка формирования", f"Не удалось создать заявление-согласие:\n{e}")
+
+        def on_error(msg):
+            QMessageBox.critical(self, "Ошибка формирования", f"Не удалось создать заявление-согласие:\n{msg}")
+
+        self._doc_worker = run_with_progress(
+            self, "Формирование согласия АУ...", task, on_success, on_error, show_cancel=False
+        )
 
     def _generate_publications_docs(self):
         if not self.selected_debtor:
@@ -696,31 +766,46 @@ class KartotekaPanel(QWidget):
             return
 
         debtor_fio = self.selected_debtor.get("full_name", "").strip() or "Должник"
-        safe_fio = safe_filename(debtor_fio.replace(" ", "_"))
-        surname = debtor_fio.split()[0] if debtor_fio.split() else "Должник"
-        target_dir = os.path.join(base_out, f"Публикации_{safe_fio}")
-        os.makedirs(target_dir, exist_ok=True)
-        safe_surname = safe_filename(surname)
+        case_number = (self.selected_debtor.get("case_number") or "").strip()
+        target_dir = get_debtor_dir(base_out, debtor_fio, case_number, subfolder="Публикации", create=True)
 
-        kom_path = os.path.join(target_dir, f"Заявка_{safe_surname}.docx")
-        kom_pdf_path = os.path.join(target_dir, f"Заявка_{safe_surname}.pdf")
-        efrsb_path = os.path.join(target_dir, f"Сообщение_ЕФРСБ_{safe_fio}.docx")
+        kom_path = os.path.join(target_dir, build_doc_filename("Публикация — Коммерсантъ", debtor_fio, ".docx"))
+        kom_pdf_path = os.path.splitext(kom_path)[0] + ".pdf"
+        efrsb_path = os.path.join(target_dir, build_doc_filename("Публикация — ЕФРСБ", debtor_fio, ".docx"))
 
-        try:
-            generate_kommersant_doc(self.selected_debtor, self.settings, kom_path)
-            generate_efrsb_doc(self.selected_debtor, self.settings, efrsb_path)
+        debtor_snapshot = dict(self.selected_debtor)
+        settings_ref = self.settings
+
+        def task(emit_progress, _is_cancelled):
+            emit_progress(25, "Формирование заявки в «Коммерсантъ»...")
+            generate_kommersant_doc(debtor_snapshot, settings_ref, kom_path)
+            emit_progress(50, "Формирование сообщения для ЕФРСБ...")
+            generate_efrsb_doc(debtor_snapshot, settings_ref, efrsb_path)
+            emit_progress(75, "Конвертация заявки в PDF...")
             try:
                 convert_word_to_pdf(kom_path, kom_pdf_path)
             except Exception:
                 logger.warning("Не удалось конвертировать заявку в PDF: %s", kom_path, exc_info=True)
+            emit_progress(100, "Готово!")
+            return 3 if os.path.exists(kom_pdf_path) else 2
 
-            count = 3 if os.path.exists(kom_pdf_path) else 2
-            dlg = InquirySuccessDialog(output_dir=target_dir, inquiries_count=count, parent=self)
-            dlg.setWindowTitle("Письма сформированы - Арбитрум")
+        def on_success(count):
+            dlg = InquirySuccessDialog(
+                output_dir=target_dir,
+                inquiries_count=int(count or 2),
+                parent=self,
+                title_text="Письма в ЕФРСБ и Коммерсантъ сформированы!",
+                subtitle_text="Документы для публикаций подготовлены и сохранены",
+            )
+            dlg.setWindowTitle("Письма сформированы — Арбитрум")
             dlg.exec()
-        except Exception as e:
-            logger.exception("Ошибка формирования документов публикаций")
-            QMessageBox.critical(self, "Ошибка формирования", f"Не удалось создать документы:\n{e}")
+
+        def on_error(msg):
+            QMessageBox.critical(self, "Ошибка формирования", f"Не удалось создать документы:\n{msg}")
+
+        self._doc_worker = run_with_progress(
+            self, "Формирование писем в ЕФРСБ и Коммерсантъ...", task, on_success, on_error, show_cancel=False
+        )
 
     def _on_edit_deadlines(self):
         if not self.selected_debtor:
@@ -808,16 +893,32 @@ class KartotekaPanel(QWidget):
         if not self.selected_debtor:
             return
         debtor_id = self.selected_debtor["id"]
+        old_name = (self.selected_debtor.get("full_name") or "").strip()
+        old_case = (self.selected_debtor.get("case_number") or "").strip()
         raw = self.selected_debtor.get("parsed_raw") or {}
         combined = dict(self.selected_debtor)
         combined.update(raw)
 
         dlg = DebtorEditDialog(debtor_data=combined, debtor_id=debtor_id, parent=self)
-        dlg.debtor_saved.connect(lambda d: self._save_edited_debtor(d, debtor_id))
+        dlg.debtor_saved.connect(
+            lambda d: self._save_edited_debtor(d, debtor_id, old_name=old_name, old_case=old_case)
+        )
         dlg.exec()
 
-    def _save_edited_debtor(self, data: dict, debtor_id: int):
+    def _save_edited_debtor(self, data: dict, debtor_id: int, old_name: str = "", old_case: str = ""):
         self.db_manager.save_debtor_full(data, debtor_id=debtor_id)
+        new_name = (data.get("debtor_fio") or data.get("full_name") or "").strip()
+        new_case = (data.get("case_number") or "").strip()
+        base_out = self.settings.resolve_output_dir()
+        if base_out and old_name:
+            renamed, info = rename_debtor_dir_if_exists(base_out, old_name, old_case, new_name, new_case)
+            if not renamed and info:
+                QMessageBox.warning(
+                    self,
+                    "Не удалось переименовать папку",
+                    "Карточка сохранена, но папку должника на диске не удалось переименовать "
+                    f"(возможно, в ней открыт файл в Word или другой программе):\n{info}",
+                )
         self.refresh_table(select_debtor_id=debtor_id)
 
     def _delete_selected_debtor(self):
@@ -829,7 +930,10 @@ class KartotekaPanel(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle("Удаление должника")
         box.setIcon(QMessageBox.Question)
-        box.setText(f"Вы уверены, что хотите удалить карточку:\n{name}?")
+        box.setText(
+            f"Вы уверены, что хотите удалить карточку:\n{name}?\n\n"
+            "Папка с документами должника на диске останется нетронутой."
+        )
         btn_yes = box.addButton("Да", QMessageBox.YesRole)
         btn_no = box.addButton("Нет", QMessageBox.NoRole)
         box.setDefaultButton(btn_no)
@@ -883,8 +987,8 @@ class KartotekaPanel(QWidget):
             QMessageBox.information(self, "Экспорт", "Выберите должника в таблице для экспорта данных.")
             return
 
-        debtor_fio = self.selected_debtor.get("full_name", "").strip() or "Без имени"
-        default_name = safe_filename(f"должник_{debtor_fio}.txt")
+        debtor_fio = self.selected_debtor.get("full_name", "").strip() or "Должник"
+        default_name = build_doc_filename("Карточка должника", debtor_fio, ".txt")
         fpath, _ = QFileDialog.getSaveFileName(
             self,
             "Сохранить данные должника",
@@ -898,6 +1002,10 @@ class KartotekaPanel(QWidget):
             text = export_debtor_to_text(self.selected_debtor)
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(text)
+            QMessageBox.information(
+                self, "Экспорт завершён",
+                f"Карточка должника сохранена в файл:\n{fpath}"
+            )
         except OSError as e:
             logger.exception("Не удалось экспортировать карточку в файл")
             QMessageBox.critical(self, "Ошибка экспорта", f"Не удалось сохранить файл:\n{e}")
@@ -950,7 +1058,7 @@ class KartotekaPanel(QWidget):
                     self.db_manager.save_debtor_full(r, debtor_id=None)
                     added_count += 1
                 self.refresh_table()
-                QMessageBox.information(self, "Импорт", f"Успешно импортировано {added_count} записей в базу данных.")
+                QMessageBox.information(self, "Импорт", f"Успешно импортировано: {self._pluralize_records(added_count)}.")
         except Exception as e:
             QMessageBox.critical(self, "Ошибка импорта", f"Не удалось прочитать файл:\n{e}")
 
@@ -960,7 +1068,7 @@ class KartotekaPanel(QWidget):
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(QPen(QColor(color("text")), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor(color("text", self.current_theme)), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         if kind == "kad":
             p.drawEllipse(2, 2, 9, 9)
             p.drawLine(10, 10, 14, 14)
@@ -973,11 +1081,38 @@ class KartotekaPanel(QWidget):
             p.drawLine(8, 5, 8, 11)
             p.drawLine(6, 9, 8, 11)
             p.drawLine(10, 9, 8, 11)
+        elif kind == "inquiries":
+            p.drawRect(2, 4, 12, 9)
+            p.drawLine(2, 4, 8, 9)
+            p.drawLine(14, 4, 8, 9)
+        elif kind == "folder":
+            p.drawRect(2, 5, 12, 8)
+            p.drawLine(2, 5, 4, 3)
+            p.drawLine(4, 3, 7, 3)
+            p.drawLine(7, 3, 8, 5)
         elif kind == "delete":
             p.drawLine(4, 4, 12, 12)
             p.drawLine(12, 4, 4, 12)
         p.end()
         return QIcon(pm)
+
+    def _open_debtor_folder(self):
+        if not self.selected_debtor:
+            return
+        base_out = self.settings.resolve_output_dir()
+        if not base_out:
+            QMessageBox.critical(
+                self, "Каталог недоступен",
+                "Не удалось определить папку для сохранения. Проверьте путь в настройках."
+            )
+            return
+        debtor_fio = (self.selected_debtor.get("full_name") or "").strip() or "Должник"
+        case_number = (self.selected_debtor.get("case_number") or "").strip()
+        try:
+            target_dir = get_debtor_dir(base_out, debtor_fio, case_number, create=True)
+            os.startfile(target_dir)
+        except OSError as exc:
+            QMessageBox.warning(self, "Не удалось открыть папку", f"Ошибка доступа к папке:\n{exc}")
 
     def _show_table_context_menu(self, pos):
         item = self.table.itemAt(pos)
@@ -988,6 +1123,8 @@ class KartotekaPanel(QWidget):
             return
 
         menu = QMenu(self)
+        act_folder = menu.addAction(self._make_menu_icon("folder"), "Открыть папку должника")
+        act_inquiries = menu.addAction(self._make_menu_icon("inquiries"), "Сформировать запросы")
         act_kad = menu.addAction(self._make_menu_icon("kad"), "Ход дела (КАД)")
         act_edit = menu.addAction(self._make_menu_icon("edit"), "Редактировать")
         act_export = menu.addAction(self._make_menu_icon("export"), "Экспорт в .txt")
@@ -995,7 +1132,11 @@ class KartotekaPanel(QWidget):
         act_delete = menu.addAction(self._make_menu_icon("delete"), "Удалить")
 
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
-        if chosen == act_kad:
+        if chosen == act_folder:
+            self._open_debtor_folder()
+        elif chosen == act_inquiries:
+            self.debtor_selected_for_inquiry.emit(self.selected_debtor)
+        elif chosen == act_kad:
             self._open_kad_dialog()
         elif chosen == act_edit:
             self._edit_selected_debtor()

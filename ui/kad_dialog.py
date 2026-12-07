@@ -32,20 +32,9 @@ from ui.motion_attach_dialog import MotionAttachDialog
 
 
 def _make_refresh_icon(color_hex: str = "#FFFFFF") -> QIcon:
-    """Рисует минималистичную иконку обновления (круговая стрелка)."""
-    pm = QPixmap(20, 20)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    pen = QPen(QColor(color_hex), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.setPen(pen)
-    # Дуга ~290 градусов
-    p.drawArc(3, 3, 14, 14, 45 * 16, 285 * 16)
-    # Наконечник стрелки справа сверху
-    p.drawLine(14, 3, 17, 6)
-    p.drawLine(14, 7, 17, 6)
-    p.end()
-    return QIcon(pm)
+    """Возвращает векторную иконку обновления (qtawesome)."""
+    import qtawesome as qta
+    return qta.icon("mdi6.refresh", color=color_hex)
 
 
 class _KadFetchWorker(QThread):
@@ -67,7 +56,7 @@ class _KadFetchWorker(QThread):
 
 
 # Живые потоки загрузки КАД. Окно может закрыться раньше, чем Playwright
-# вернёт результат, поэтому владелец потока — этот набор, а не диалог:
+# вернёт результат, поэтому владелец потока – этот набор, а не диалог:
 # иначе QThread уничтожался бы на ходу вместе с окном.
 _ACTIVE_WORKERS = set()
 
@@ -83,7 +72,7 @@ class KadDialog(QDialog):
         self.case_number = (case_number or "").strip()
         self._accent_color = accent_color or "#7C3AED"
 
-        self.setWindowTitle(f"Ход дела (КАД) — {self.case_number or self.debtor_name}")
+        self.setWindowTitle(f"Ход дела (КАД) – {self.case_number or self.debtor_name}")
         self.setWindowIcon(get_app_icon())
         self._apply_initial_geometry()
 
@@ -123,7 +112,7 @@ class KadDialog(QDialog):
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
 
-        self.lbl_title = QLabel(f"Дело № {self.case_number or 'не указан'} — {self.debtor_name}")
+        self.lbl_title = QLabel(f"Дело № {self.case_number or 'не указан'} – {self.debtor_name}")
         self.lbl_title.setObjectName("dialogTitle")
         title_box.addWidget(self.lbl_title)
 
@@ -147,7 +136,7 @@ class KadDialog(QDialog):
         self.btn_refresh.setIcon(_make_refresh_icon("#FFFFFF"))
         self.btn_refresh.setIconSize(QSize(18, 18))
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
-        # clicked передаёт checked — вызываем без аргументов, иначе False
+        # clicked передаёт checked – вызываем без аргументов, иначе False
         # попадёт в параметр headless и браузер станет видимым.
         self.btn_refresh.clicked.connect(lambda: self.start_fetch())
         header_row.addWidget(self.btn_refresh)
@@ -198,7 +187,7 @@ class KadDialog(QDialog):
         self.btn_visible_browser.setObjectName("secondaryButton")
         self.btn_visible_browser.setCursor(Qt.PointingHandCursor)
         self.btn_visible_browser.setToolTip(
-            "Открыть окно браузера — нужно, если КАД просит пройти проверку (капчу)"
+            "Открыть окно браузера – нужно, если КАД просит пройти проверку (капчу)"
         )
         self.btn_visible_browser.clicked.connect(lambda: self.start_fetch(headless=False))
         self.btn_visible_browser.setVisible(False)
@@ -316,7 +305,7 @@ class KadDialog(QDialog):
         self._worker = worker
         _ACTIVE_WORKERS.add(worker)
         worker.finished_signal.connect(self._on_fetch_finished)
-        # Снятие ссылки — до deleteLater, иначе обращение к уже удалённому
+        # Снятие ссылки – до deleteLater, иначе обращение к уже удалённому
         # объекту падало с «Internal C++ object already deleted».
         worker.finished.connect(partial(_ACTIVE_WORKERS.discard, worker))
         worker.finished.connect(worker.deleteLater)
@@ -328,7 +317,7 @@ class KadDialog(QDialog):
         if worker is None:
             return False
         if not shiboken6.isValid(worker):
-            # Поток уже завершился и был удалён — ссылку пора забыть.
+            # Поток уже завершился и был удалён – ссылку пора забыть.
             self._worker = None
             return False
         return worker.isRunning()
@@ -355,7 +344,7 @@ class KadDialog(QDialog):
                     still_running = False
                 else:
                     logger.warning(
-                        "Поток загрузки КАД не завершился за 5 секунд — окно "
+                        "Поток загрузки КАД не завершился за 5 секунд – окно "
                         "закроется, поток доработает и удалится сам"
                     )
 
@@ -522,7 +511,7 @@ class _KadEventCard(QFrame):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(2)
-        lbl_date = QLabel(ev.get("date", "") or "—")
+        lbl_date = QLabel(ev.get("date", "") or "–")
         lbl_date.setObjectName("cardTitle")
         lbl_type = QLabel(ev.get("doc_type", ""))
         lbl_type.setWordWrap(True)
@@ -567,7 +556,7 @@ class _KadEventCard(QFrame):
         lbl_reply.setMaximumWidth(340)
         row.addWidget(lbl_reply, 2)
 
-        # 4. Акцентная кнопка «Открыть PDF» — ширина по тексту, а не 128 px:
+        # 4. Акцентная кнопка «Открыть PDF» – ширина по тексту, а не 128 px:
         # иначе подпись обрезалась до «Открыть PD».
         pdf_url = ev.get("pdf_url", "")
         if pdf_url:

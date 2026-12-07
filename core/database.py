@@ -19,7 +19,7 @@ def get_app_user_dir() -> str:
     """
     Определяет постоянный каталог приложения Arbitrum для хранения пользовательских данных.
     В скомпилированном виде (.exe) используется %APPDATA%/Arbitrum.
-    В режиме разработки — корневой каталог проекта.
+    В режиме разработки – корневой каталог проекта.
     """
     if getattr(sys, "frozen", False):
         appdata = os.environ.get("APPDATA")
@@ -80,6 +80,51 @@ def get_regions_json_path() -> str:
         return target_path
     else:
         return bundled_regions
+
+
+def get_creditors_json_path() -> str:
+    """
+    Определяет постоянный путь к справочнику типовых кредиторов creditors_db.json.
+    В скомпилированном виде сохраняется в %APPDATA%/Arbitrum/data/creditors_db.json.
+    """
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    bundled_path = os.path.join(root_dir, "assets", "creditors_db.json")
+
+    if getattr(sys, "frozen", False):
+        appdata = os.environ.get("APPDATA")
+        if not appdata:
+            appdata = os.path.expanduser("~")
+        user_data_dir = os.path.join(appdata, "Arbitrum", "data")
+        os.makedirs(user_data_dir, exist_ok=True)
+        target_path = os.path.normpath(os.path.join(user_data_dir, "creditors_db.json"))
+
+        if not os.path.exists(target_path) and os.path.exists(bundled_path):
+            try:
+                shutil.copyfile(bundled_path, target_path)
+            except Exception:
+                return bundled_path
+        return target_path
+    else:
+        return bundled_path
+
+
+DEFAULT_CHECKLIST: Dict[str, bool] = {
+    "consent": False,
+    "efrsb": False,
+    "kommersant": False,
+    "inquiries": False,
+    "creditors_notified": False,
+    "report_built": False,
+}
+
+CHECKLIST_STEPS = [
+    ("consent", "Согласие АУ"),
+    ("efrsb", "ЕФРСБ"),
+    ("kommersant", "Коммерсантъ"),
+    ("inquiries", "Запросы в госорганы"),
+    ("creditors_notified", "Уведомления кредиторам"),
+    ("report_built", "Финальный отчёт"),
+]
 
 
 class DatabaseManager:
@@ -368,7 +413,7 @@ class DatabaseManager:
         Объединяет записи без потери существующих данных:
         - Идентичные должники (по номеру дела или ФИО + СНИЛС / ИНН) определяются как дубликаты.
         - Если у существующего должника в текущей базе какие-то поля пустые,
-          а во входящей базе заполнены — они аккуратно дополняются.
+          а во входящей базе заполнены – они аккуратно дополняются.
         - Новые должники вставляются в картотеку.
         Возвращает словарь со статистикой:
         {'added': int, 'updated': int, 'skipped': int, 'total_source': int}
@@ -486,7 +531,7 @@ class DatabaseManager:
                     else:
                         skipped += 1
                 else:
-                    # Полностью новая запись — добавляем в картотеку
+                    # Полностью новая запись – добавляем в картотеку
                     cursor.execute("""
                         INSERT INTO Debtors (full_name, case_number, snils, inn, passport_data, address, raw_data)
                         VALUES (?, ?, ?, ?, ?, ?, ?);
@@ -781,6 +826,160 @@ class DatabaseManager:
                 (kad_url, last_check, next_hearing, events_json, debtor_id),
             )
             conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Чек-лист этапов, статус дела и агрегация сроков для «Рабочего стола»
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def normalize_checklist(raw_checklist: Any) -> Dict[str, bool]:
+        """Возвращает полный словарь чек-листа со всеми 6 ключами."""
+        res = dict(DEFAULT_CHECKLIST)
+        if isinstance(raw_checklist, dict):
+            for k in DEFAULT_CHECKLIST:
+                if k in raw_checklist:
+                    res[k] = bool(raw_checklist[k])
+        return res
+
+    def get_debtor_checklist(self, debtor_id: int) -> Dict[str, bool]:
+        """Возвращает чек-лист этапов по должнику."""
+        debtor = self.get_debtor_by_id(debtor_id)
+        if not debtor:
+            return dict(DEFAULT_CHECKLIST)
+        raw = debtor.get("parsed_raw") or {}
+        return self.normalize_checklist(raw.get("checklist"))
+
+    def update_debtor_checklist(self, debtor_id: int, updates: Dict[str, bool]) -> Dict[str, bool]:
+        """Обновляет указанные флаги чек-листа должника в БД и возвращает актуальный чек-лист."""
+        with self._lock, self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT raw_data FROM Debtors WHERE id = ?;", (debtor_id,))
+            row = cursor.fetchone()
+            if not row:
+                return dict(DEFAULT_CHECKLIST)
+            try:
+                raw = json.loads(row["raw_data"]) if row["raw_data"] else {}
+            except Exception:
+                raw = {}
+            checklist = self.normalize_checklist(raw.get("checklist"))
+            for k, v in (updates or {}).items():
+                if k in DEFAULT_CHECKLIST:
+                    checklist[k] = bool(v)
+            raw["checklist"] = checklist
+            cursor.execute(
+                "UPDATE Debtors SET raw_data = ? WHERE id = ?;",
+                (json.dumps(raw, ensure_ascii=False), debtor_id),
+            )
+            conn.commit()
+            return checklist
+
+    def set_debtor_status(self, debtor_id: int, status: str) -> None:
+        """Устанавливает статус дела ('active' или 'completed') в raw_data."""
+        status_norm = "completed" if status == "completed" else "active"
+        with self._lock, self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT raw_data FROM Debtors WHERE id = ?;", (debtor_id,))
+            row = cursor.fetchone()
+            if not row:
+                return
+            try:
+                raw = json.loads(row["raw_data"]) if row["raw_data"] else {}
+            except Exception:
+                raw = {}
+            raw["case_status"] = status_norm
+            cursor.execute(
+                "UPDATE Debtors SET raw_data = ? WHERE id = ?;",
+                (json.dumps(raw, ensure_ascii=False), debtor_id),
+            )
+            conn.commit()
+
+    def get_all_upcoming_deadlines(self) -> Dict[str, Any]:
+        """Собирает процессуальные сроки и ближайшие заседания КАД по всем активным должникам.
+
+        Возвращает словарь:
+        {
+            "tasks": [...],       # отсортировано по days_left (сначала просроченные)
+            "hearings": [...],    # ближайшие заседания КАД
+            "active_count": int,
+            "total_count": int,
+        }
+        """
+        from datetime import datetime
+        from core.deadlines import calculate_deadlines, parse_date
+
+        debtors = self.get_debtors()
+        tasks: List[Dict[str, Any]] = []
+        hearings: List[Dict[str, Any]] = []
+        active_count = 0
+        today = datetime.now().date()
+
+        deadline_map = [
+            ("efrsb", "efrsb", 1),                # (ключ в calculate_deadlines, ключ в checklist, целевая вкладка)
+            ("kommersant", "kommersant", 1),
+            ("inquiries_start", "inquiries", 1),
+        ]
+
+        for d in debtors:
+            raw = d.get("parsed_raw") or {}
+            status = raw.get("case_status", "active")
+            if status == "completed":
+                continue
+            active_count += 1
+
+            debtor_id = d["id"]
+            fio = d.get("full_name") or raw.get("debtor_fio") or "Без имени"
+            case_number = d.get("case_number") or raw.get("case_number") or ""
+            decision_date = raw.get("decision_date") or ""
+            checklist = self.normalize_checklist(raw.get("checklist"))
+
+            if decision_date:
+                dl = calculate_deadlines(decision_date, custom_dates=raw)
+                if dl:
+                    for dl_key, chk_key, target_tab in deadline_map:
+                        item = dl.get(dl_key)
+                        if not item:
+                            continue
+                        badge = item.get("badge") or {}
+                        tasks.append({
+                            "debtor_id": debtor_id,
+                            "debtor_fio": fio,
+                            "case_number": case_number,
+                            "task_key": dl_key,
+                            "checklist_key": chk_key,
+                            "title": item.get("title", ""),
+                            "date": item.get("date", ""),
+                            "days_left": int(item.get("days_left", 0)),
+                            "state": badge.get("state", "ok"),
+                            "badge_text": badge.get("text", ""),
+                            "is_overdue": bool(item.get("is_overdue", False)),
+                            "done": bool(checklist.get(chk_key, False)),
+                            "target_tab": target_tab,
+                        })
+
+            next_hearing = (d.get("kad_next_hearing") or "").strip()
+            if next_hearing:
+                parsed_h = parse_date(next_hearing)
+                days_left = (parsed_h.date() - today).days if parsed_h else 9999
+                hearings.append({
+                    "debtor_id": debtor_id,
+                    "debtor_fio": fio,
+                    "case_number": case_number,
+                    "hearing_text": next_hearing,
+                    "hearing_date": parsed_h.strftime("%d.%m.%Y") if parsed_h else next_hearing,
+                    "days_left": days_left,
+                    "kad_url": d.get("kad_url") or "",
+                    "target_tab": 2,  # вкладка «Сроки и КАД»
+                })
+
+        tasks.sort(key=lambda x: (x["done"], x["days_left"], x["debtor_fio"].lower()))
+        hearings.sort(key=lambda x: (x["days_left"], x["debtor_fio"].lower()))
+
+        return {
+            "tasks": tasks,
+            "hearings": hearings,
+            "active_count": active_count,
+            "total_count": len(debtors),
+        }
 
 
 

@@ -15,13 +15,13 @@ from core.logging_setup import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_VERSION = "v1.7.0"
+CURRENT_VERSION = "v2.0.0"
 GITHUB_REPO = "YNGVLD11/Arbitrum"
 LATEST_RELEASE_WEB_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 # Имя файла обновления задаётся жёстко: брать «первый попавшийся .exe» из
-# ассетов релиза нельзя — под это правило легко подсунуть посторонний файл.
+# ассетов релиза нельзя – под это правило легко подсунуть посторонний файл.
 INSTALLER_ASSET_NAME = "ArbitrumSetup.exe"
 
 
@@ -115,7 +115,7 @@ class CheckUpdateThread(QThread):
 
             if not expected_sha:
                 logger.warning(
-                    "Для релиза %s нет контрольной суммы — автоматическая установка будет недоступна",
+                    "Для релиза %s нет контрольной суммы – автоматическая установка будет недоступна",
                     tag_name,
                 )
 
@@ -253,7 +253,7 @@ def restart_and_replace(new_exe_path: str):
 
     flags = 0x08000008 if os.name == "nt" else 0  # DETACHED_PROCESS | CREATE_NO_WINDOW
     subprocess.Popen(
-        [new_exe_path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        [new_exe_path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
          "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"],
         creationflags=flags,
         close_fds=True,

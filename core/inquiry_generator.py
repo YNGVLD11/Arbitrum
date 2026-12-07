@@ -433,9 +433,9 @@ def generate_single_inquiry(
             if len(t0.rows) > 1 and len(t0.rows[1].cells) > 1:
                 recipient = region_info.get(reg_key, "")
                 if not recipient:
-                    # Пустой адресат в письме в госорган — брак. Оставляем
+                    # Пустой адресат в письме в госорган – брак. Оставляем
                     # заметную заглушку вместо тихо пустой строки.
-                    recipient = "АДРЕСАТ НЕ ОПРЕДЕЛЁН — укажите наименование и адрес органа"
+                    recipient = "АДРЕСАТ НЕ ОПРЕДЕЛЁН – укажите наименование и адрес органа"
                     logger.warning("Не найден адресат «%s» для региона %s",
                                    reg_key, region_info.get("id", "?"))
                 t0.rows[1].cells[1].text = recipient
@@ -591,7 +591,7 @@ def generate_single_inquiry(
                 replace_tokens_in_cell(cell, tag_map)
 
     # 6.5 Обязательные реквизиты управляющего: если шаблон их требует,
-    # а они не заполнены — предупреждаем, но не подставляем пустоту молча.
+    # а они не заполнены – предупреждаем, но не подставляем пустоту молча.
     missing_contacts = [
         token for token, value in (
             ("{{MANAGER_CORR_ADDRESS}}", manager_corr_address),
@@ -711,7 +711,7 @@ def generate_inquiries(
 ) -> Dict[str, Any]:
     """Формирует запросы по выбранным шаблонам.
 
-    ``region_id`` — регион, выбранный пользователем. Если не передан,
+    ``region_id`` – регион, выбранный пользователем. Если не передан,
     регион определяется по адресу должника; при неудаче используются пустые
     адресаты, а в ``warnings`` попадает предупреждение.
     """
@@ -732,7 +732,7 @@ def generate_inquiries(
     )
     if not region_info:
         warnings.append(
-            "Регион не определён — адресаты в запросах не заполнены. "
+            "Регион не определён – адресаты в запросах не заполнены. "
             "Выберите регион или проверьте адрес должника."
         )
 
@@ -753,14 +753,14 @@ def generate_inquiries(
             continue
 
         agency_label = cfg["name"].replace(" / ", " и ").replace("/", " и ")
-        out_name = build_doc_filename(f"Запрос — {agency_label}", debtor_fio, ".docx")
+        out_name = build_doc_filename(f"Запрос – {agency_label}", debtor_fio, ".docx")
         out_path = os.path.join(target_dir, out_name)
 
         try:
             generate_single_inquiry(tmpl_path, out_path, data, region_info=region_info)
         except PermissionError:
             logger.warning("Файл занят другой программой: %s", out_path)
-            warnings.append(f"{tmpl_file}: файл открыт в другой программе (Word) — закройте его и повторите.")
+            warnings.append(f"{tmpl_file}: файл открыт в другой программе (Word) – закройте его и повторите.")
             continue
         except Exception as exc:  # noqa: BLE001 - один шаблон не должен валить пачку
             logger.exception("Не удалось сформировать документ по шаблону %s", tmpl_file)
@@ -784,7 +784,7 @@ def _dzio_recipient(region_info: Dict[str, Any]) -> str:
     """Адресат для запроса в орган по управлению имуществом региона.
 
     В справочнике ``regions.json`` для большинства субъектов такого органа
-    нет, поэтому раньше подставлялся ДЗИО Новосибирской области — документ
+    нет, поэтому раньше подставлялся ДЗИО Новосибирской области – документ
     уходил не туда. Теперь при отсутствии данных остаётся явная заглушка.
     """
     value = (region_info or {}).get("dzio", "")
@@ -792,7 +792,7 @@ def _dzio_recipient(region_info: Dict[str, Any]) -> str:
         return value
     logger.warning("Нет адреса органа по управлению имуществом для региона %s",
                    (region_info or {}).get("id", "?"))
-    return "АДРЕСАТ НЕ ОПРЕДЕЛЁН — укажите орган по управлению имуществом региона"
+    return "АДРЕСАТ НЕ ОПРЕДЕЛЁН – укажите орган по управлению имуществом региона"
 
 
 def _region_by_id(region_id: str) -> Dict[str, Any]:

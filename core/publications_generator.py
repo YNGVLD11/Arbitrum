@@ -127,7 +127,7 @@ def generate_kommersant_doc(debtor_data: dict, manager_settings, output_path: st
     mgr_snils = getattr(manager_settings, "manager_snils", "") or ""
     mgr_addr = getattr(manager_settings, "manager_corr_address", "") or ""
     # Данные СРО берутся из настроек. Раньше здесь были зашиты реквизиты
-    # конкретной СРО — заявка от управляющего из другой СРО содержала ложные
+    # конкретной СРО – заявка от управляющего из другой СРО содержала ложные
     # сведения о членстве.
     mgr_sro = getattr(manager_settings, "manager_sro", "") or ""
 
@@ -188,7 +188,7 @@ def generate_kommersant_doc(debtor_data: dict, manager_settings, output_path: st
         logger.warning("Незаполненные плейсхолдеры в заявке Коммерсантъ: %s", sorted(leftover))
 
     short_mgr = format_short_fio(mgr_fio)
-    # Подпись — только пользовательская, из профиля. В шаблон факсимиле
+    # Подпись – только пользовательская, из профиля. В шаблон факсимиле
     # не входит (раньше в нём лежала опубликованная подпись).
     from core.database import get_signature_path
     user_sig_path = get_signature_path()
@@ -299,7 +299,7 @@ def generate_efrsb_doc(debtor_data: dict, manager_settings, output_path: str):
     mgr_addr = getattr(manager_settings, "manager_corr_address", "") or ""
     mgr_sro = getattr(manager_settings, "manager_sro", "") or ""
     approved_verb = "утверждена" if _is_female_fio(mgr_fio) else "утвержден"
-    sro_suffix = f" — член {mgr_sro}" if mgr_sro else ""
+    sro_suffix = f" – член {mgr_sro}" if mgr_sro else ""
 
     # Заголовок
     p_title = doc.add_paragraph()
@@ -396,7 +396,7 @@ def generate_consent_doc(debtor_data: dict, manager_settings, output_path: str):
     if leftover:
         logger.warning("Незаполненные плейсхолдеры в согласии АУ: %s", sorted(leftover))
 
-    # Подпись — только пользовательская. Удаляем возможное встроенное изображение из шаблона.
+    # Подпись – только пользовательская. Удаляем возможное встроенное изображение из шаблона.
     from docx.oxml.ns import qn
     from core.database import get_signature_path
 

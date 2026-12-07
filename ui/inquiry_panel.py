@@ -718,7 +718,7 @@ class InquiryGeneratorPanel(QWidget):
         self._debtors_cache = self.db_manager.get_debtors()
         self.debtor_combo.blockSignals(True)
         self.debtor_combo.clear()
-        self.debtor_combo.addItem("— Выберите должника из списка —", userData=None)
+        self.debtor_combo.addItem("– Выберите должника из списка –", userData=None)
 
         for d in self._debtors_cache:
             name = d.get("full_name", "").strip()
@@ -900,7 +900,7 @@ class InquiryGeneratorPanel(QWidget):
         """Обновляет поля после сохранения настроек.
 
         Кэш адресных префиксов сбрасывается, а уже созданные QCompleter
-        получают новый список — иначе автодополнение работало бы по старым
+        получают новый список – иначе автодополнение работало бы по старым
         адресам до перезапуска приложения.
         """
         self._fill_default_manager_values()
@@ -1029,7 +1029,7 @@ class InquiryGeneratorPanel(QWidget):
             if not res or not res.get("files_count"):
                 QMessageBox.warning(
                     self, "Ничего не сформировано",
-                    "Не удалось создать документы. Подробности — в журнале приложения."
+                    "Не удалось создать документы. Подробности – в журнале приложения."
                 )
                 return
             warnings = res.get("warnings") or []
@@ -1082,7 +1082,7 @@ class InquiryGeneratorPanel(QWidget):
             self,
             "Регион не определён",
             "Не удалось однозначно определить регион по адресу должника.\n"
-            "Выберите субъект РФ — от него зависят адресаты запросов:",
+            "Выберите субъект РФ – от него зависят адресаты запросов:",
             labels,
             0,
             False,

@@ -116,7 +116,7 @@ class MotionAttachDialog(QDialog):
         self._tmp_dir = tempfile.mkdtemp(prefix="arbitrum_motion_")
         self._sig_path = generate_debtor_signature_png(fio, self._tmp_dir)
 
-        self.setWindowTitle(f"Ходатайство о приобщении — {case_num or fio}")
+        self.setWindowTitle(f"Ходатайство о приобщении – {case_num or fio}")
         self.setWindowIcon(get_app_icon())
         self.resize(960, 640)
         self.setMinimumSize(780, 520)
@@ -287,7 +287,7 @@ class MotionAttachDialog(QDialog):
         if p["docs"]:
             docs_html = "".join(f"<p style='margin: 4px 0;'>{html.escape(d)}</p>" for d in p["docs"])
         else:
-            docs_html = "<p style='font-style: italic;'>[Список документов пуст — добавьте слева или впишите в Word]</p>"
+            docs_html = "<p style='font-style: italic;'>[Список документов пуст – добавьте слева или впишите в Word]</p>"
 
         sig_url = self._sig_path.replace("\\", "/")
         inn_line = f"ИНН {html.escape(p['debtor_inn'])}<br>" if p["debtor_inn"] else ""
@@ -380,7 +380,7 @@ class MotionAttachDialog(QDialog):
             if leftover:
                 logger.warning("Незаполненные плейсхолдеры в ходатайстве: %s", sorted(leftover))
 
-            # Остальные документы списка — отдельными абзацами с тем же стилем.
+            # Остальные документы списка – отдельными абзацами с тем же стилем.
             anchor = next((par for par in doc.paragraphs if par.text.strip() == first_item.strip()), None)
             if anchor is not None and len(docs) > 1:
                 anchor_p = anchor._p
@@ -403,7 +403,7 @@ class MotionAttachDialog(QDialog):
                 title_text="Ходатайство успешно сформировано!",
                 subtitle_text=f"Файл сохранён: {os.path.basename(save_path)}",
             )
-            dlg.setWindowTitle("Ходатайство сформировано — Арбитрум")
+            dlg.setWindowTitle("Ходатайство сформировано – Арбитрум")
             dlg.exec()
             self.accept()
         except PermissionError:
@@ -461,7 +461,7 @@ def _insert_signature(doc: Document, sig_path: str) -> None:
                 logger.warning("Не удалось заменить изображение подписи", exc_info=True)
                 return
 
-    # Если в шаблоне не оказалось картинки — добавляем подпись отдельным абзацем.
+    # Если в шаблоне не оказалось картинки – добавляем подпись отдельным абзацем.
     try:
         doc.add_paragraph().add_run().add_picture(sig_path, width=Cm(2.6))
     except Exception:

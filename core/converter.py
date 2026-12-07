@@ -132,7 +132,7 @@ def _normalize_page_to_a4_portrait(page: pypdf.PageObject) -> pypdf.PageObject:
 
     pw = float(page.mediabox.width)
     ph = float(page.mediabox.height)
-    # Если страница уже соответствует А4 книжной ориентации с допуском 4 pt — оставляем как есть
+    # Если страница уже соответствует А4 книжной ориентации с допуском 4 pt – оставляем как есть
     if abs(pw - A4_PORTRAIT_W) <= 4.0 and abs(ph - A4_PORTRAIT_H) <= 4.0:
         return page
 
@@ -347,24 +347,80 @@ def build_arbitr_report(
         report(5, "Подготовка к конвертации документов...")
         check_cancel()
 
-        # Step 1: Convert Word documents to intermediate PDF
+        # Step 1: Convert Word documents to intermediate PDF (single Word COM instance for batch)
         intermediate_pdfs = []
-        for i, path in enumerate(file_paths):
-            check_cancel()
-            ext = os.path.splitext(path)[1].lower()
-            fname = os.path.basename(path)
+        has_word_files = any(os.path.splitext(p)[1].lower() in (".doc", ".docx") for p in file_paths)
 
-            pct = 10 + int((i / total_files) * 45)
-            if ext in [".doc", ".docx"]:
-                report(pct, f"Конвертация Word в PDF: {fname}...")
-                out_pdf = os.path.join(temp_dir, f"converted_{i}.pdf")
-                convert_word_to_pdf(path, out_pdf)
-                intermediate_pdfs.append((path, out_pdf))
-            elif ext == ".pdf":
-                report(pct, f"Чтение PDF: {fname}...")
-                intermediate_pdfs.append((path, path))
-            else:
-                raise ValueError(f"Неподдерживаемый формат файла: {path}")
+        if has_word_files:
+            import pythoncom
+            import win32com.client
+
+            with WORD_LOCK:
+                pythoncom.CoInitialize()
+                word = None
+                try:
+                    word = win32com.client.DispatchEx("Word.Application")
+                    word.Visible = False
+                    word.DisplayAlerts = 0  # wdAlertsNone
+                    try:
+                        word.ScreenUpdating = False
+                    except Exception:
+                        pass
+
+                    for i, path in enumerate(file_paths):
+                        check_cancel()
+                        ext = os.path.splitext(path)[1].lower()
+                        fname = os.path.basename(path)
+                        pct = 10 + int((i / total_files) * 45)
+
+                        if ext in (".doc", ".docx"):
+                            report(pct, f"Конвертация Word в PDF: {fname}...")
+                            out_pdf = os.path.join(temp_dir, f"converted_{i}.pdf")
+                            doc = None
+                            try:
+                                doc = word.Documents.Open(
+                                    os.path.abspath(path),
+                                    ReadOnly=True,
+                                    ConfirmConversions=False,
+                                    Visible=False,
+                                    AddToRecentFiles=False,
+                                )
+                                doc.SaveAs2(os.path.abspath(out_pdf), FileFormat=17)
+                            finally:
+                                if doc is not None:
+                                    try:
+                                        doc.Close(SaveChanges=0)
+                                    except Exception:
+                                        pass
+                                    del doc
+                            intermediate_pdfs.append((path, out_pdf))
+                        elif ext == ".pdf":
+                            report(pct, f"Чтение PDF: {fname}...")
+                            intermediate_pdfs.append((path, path))
+                        else:
+                            raise ValueError(f"Неподдерживаемый формат файла: {path}")
+                finally:
+                    if word is not None:
+                        try:
+                            word.Quit(SaveChanges=0)
+                        except Exception:
+                            pass
+                        del word
+                    try:
+                        pythoncom.CoUninitialize()
+                    except Exception:
+                        pass
+        else:
+            for i, path in enumerate(file_paths):
+                check_cancel()
+                ext = os.path.splitext(path)[1].lower()
+                fname = os.path.basename(path)
+                pct = 10 + int((i / total_files) * 45)
+                if ext == ".pdf":
+                    report(pct, f"Чтение PDF: {fname}...")
+                    intermediate_pdfs.append((path, path))
+                else:
+                    raise ValueError(f"Неподдерживаемый формат файла: {path}")
 
         check_cancel()
         report(60, "Анализ страниц и применение ориентации...")

@@ -12,10 +12,11 @@ from PySide6.QtWidgets import (
     QScrollArea, QMessageBox, QWidget, QInputDialog
 )
 from ui.themes import (
-    THEME_LIGHT, THEME_FEMININE, THEME_CAPPUCCINO, THEME_LAVENDER, THEME_LIME,
+    THEME_LIGHT, THEME_LIME, THEME_LAVENDER, THEME_SUNSET, THEME_DARK,
     get_app_icon, repolish
 )
-from ui.inquiry_panel import HintLineEdit
+from ui.widgets.common import HintLineEdit
+from core.bki_parser import load_creditors_db, save_creditors_db
 from core.updater import (
     CURRENT_VERSION, CheckUpdateThread, DownloadUpdateThread, restart_and_replace
 )
@@ -121,9 +122,23 @@ def get_desktop_dir() -> str:
 class AppSettings:
     """
     Manages persistent user preferences via QSettings.
+    Унифицировано на ветку QSettings("ArbitrTools", "ArbitrReportBuilder")
+    с мягкой миграцией ключей из старой ветки ("ArbitrReportBuilder", "Settings").
     """
     def __init__(self):
-        self.settings = QSettings("ArbitrReportBuilder", "Settings")
+        self.settings = QSettings("ArbitrTools", "ArbitrReportBuilder")
+        self._migrate_legacy_settings_if_needed()
+
+    def _migrate_legacy_settings_if_needed(self):
+        if self.settings.value("_migrated_from_legacy_v2", False, type=bool):
+            return
+        legacy = QSettings("ArbitrReportBuilder", "Settings")
+        legacy_keys = legacy.allKeys()
+        if legacy_keys:
+            for key in legacy_keys:
+                if not self.settings.contains(key):
+                    self.settings.setValue(key, legacy.value(key))
+        self.settings.setValue("_migrated_from_legacy_v2", True)
 
     @property
     def output_dir(self) -> str:
@@ -140,7 +155,7 @@ class AppSettings:
         """Каталог для сохранения документов, который точно существует.
 
         Возвращает ``""``, если создать каталог не удалось. Вызывающий код
-        обязан показать ошибку — молча подменять папку на «Загрузки» нельзя,
+        обязан показать ошибку – молча подменять папку на «Загрузки» нельзя,
         иначе пользователь ищет документ не там, куда его отправил.
         """
         configured = (self.settings.value("output_dir", "") or "").strip()
@@ -326,7 +341,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, parent=None, db_manager: DatabaseManager = None):
         super().__init__(parent)
-        self.setWindowTitle("Настройки — Арбитрум")
+        self.setWindowTitle("Настройки – Арбитрум")
         self.setWindowIcon(get_app_icon())
         self.setWindowModality(Qt.ApplicationModal)
         self.resize(920, 640)
@@ -347,6 +362,9 @@ class SettingsDialog(QDialog):
         self._pending_sig_path = None
         self._pending_sig_clear = False
         self._load_regions_from_file()
+        self.creditors_data: list = [dict(c) for c in load_creditors_db()]
+        self._filtered_creditor_indices: list = []
+        self._current_creditor_idx: int | None = None
 
         self._init_ui()
         self._load_values()
@@ -397,8 +415,9 @@ class SettingsDialog(QDialog):
             ("Основные / Отчёт", 0),
             ("Реквизиты АУ", 1),
             ("Регионы и ведомства", 2),
-            ("Резервные копии", 3),
-            ("Обновления", 4)
+            ("Справочник кредиторов", 3),
+            ("Резервные копии", 4),
+            ("Обновления", 5),
         ]
         for name, idx in tab_names:
             btn = QPushButton(name, self.sidebar_frame)
@@ -426,10 +445,13 @@ class SettingsDialog(QDialog):
         # Page 2: Regions & Agencies
         self.pages_stack.addWidget(self._create_regions_page())
 
-        # Page 3: Backup & Restore
+        # Page 3: Creditors Directory
+        self.pages_stack.addWidget(self._create_creditors_page())
+
+        # Page 4: Backup & Restore
         self.pages_stack.addWidget(self._create_backup_page())
 
-        # Page 4: Updates
+        # Page 5: Updates
         self.pages_stack.addWidget(self._create_updates_page())
 
         content_layout.addWidget(self.pages_stack, stretch=1)
@@ -544,30 +566,45 @@ class SettingsDialog(QDialog):
         mode_layout.addWidget(self.twoup_radio)
         layout.addWidget(self.mode_group)
 
-        # Themes (сетка 2 колонки)
+        # Themes (5 тем: Небо, Природа, Лаванда, Закат, Ночь + цветные миниатюры)
         theme_group = QGroupBox("Тема оформления")
-        theme_grid = QGridLayout(theme_group)
-        theme_grid.setContentsMargins(14, 10, 14, 10)
-        theme_grid.setHorizontalSpacing(20)
-        theme_grid.setVerticalSpacing(8)
+        theme_lay = QVBoxLayout(theme_group)
+        theme_lay.setContentsMargins(14, 10, 14, 10)
+        theme_lay.setSpacing(10)
 
         self.theme_btn_group = QButtonGroup(self)
         self.light_radio = QRadioButton("Небо")
-        self.fem_radio = QRadioButton("Розовая")
-        self.cap_radio = QRadioButton("Кофе")
-        self.lav_radio = QRadioButton("Лаванда")
-        self.lime_radio = QRadioButton("Лайм")
+        self.lime_radio = QRadioButton("Природа")
+        self.lavender_radio = QRadioButton("Лаванда")
+        self.sunset_radio = QRadioButton("Закат")
+        self.dark_radio = QRadioButton("Ночь")
         self.theme_btn_group.addButton(self.light_radio, 1)
-        self.theme_btn_group.addButton(self.fem_radio, 2)
-        self.theme_btn_group.addButton(self.cap_radio, 3)
-        self.theme_btn_group.addButton(self.lav_radio, 4)
-        self.theme_btn_group.addButton(self.lime_radio, 5)
+        self.theme_btn_group.addButton(self.lime_radio, 2)
+        self.theme_btn_group.addButton(self.lavender_radio, 3)
+        self.theme_btn_group.addButton(self.sunset_radio, 4)
+        self.theme_btn_group.addButton(self.dark_radio, 5)
 
-        theme_grid.addWidget(self.light_radio, 0, 0)
-        theme_grid.addWidget(self.fem_radio, 0, 1)
-        theme_grid.addWidget(self.cap_radio, 1, 0)
-        theme_grid.addWidget(self.lav_radio, 1, 1)
-        theme_grid.addWidget(self.lime_radio, 2, 0)
+        swatches_spec = [
+            (self.light_radio, ("#EAF2FC", "#FFFFFF", "#2864E8")),
+            (self.lime_radio, ("#EAF1E8", "#FFFFFF", "#27875C")),
+            (self.lavender_radio, ("#F3EFFE", "#FFFFFF", "#7C3AED")),
+            (self.sunset_radio, ("#F8EFE6", "#E8C9A9", "#C2654A")),
+            (self.dark_radio, ("#111525", "#1D2338", "#7655E8")),
+        ]
+        for radio, colors in swatches_spec:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(radio)
+            row.addStretch()
+            for hex_c in colors:
+                dot = QLabel()
+                dot.setFixedSize(16, 16)
+                dot.setStyleSheet(
+                    f"background-color: {hex_c}; border: 1px solid #94A3B8; border-radius: 4px;"
+                )
+                row.addWidget(dot)
+            theme_lay.addLayout(row)
+
         layout.addWidget(theme_group)
 
         layout.addStretch()
@@ -1002,6 +1039,226 @@ class SettingsDialog(QDialog):
         if key in self.region_keys:
             self.regions_list.setCurrentRow(self.region_keys.index(key))
 
+    # =========================================================================
+    # Page 3: Справочник кредиторов (creditors_db.json)
+    # =========================================================================
+    def _create_creditors_page(self) -> QWidget:
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+
+        # Левая колонка: поиск, список кредиторов, кнопки Добавить/Удалить
+        left_col = QVBoxLayout()
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(8)
+
+        lbl_cred = QLabel("Справочник кредиторов")
+        lbl_cred.setObjectName("formSectionHeader")
+        left_col.addWidget(lbl_cred)
+
+        self.edit_cred_search = QLineEdit()
+        self.edit_cred_search.setPlaceholderText("Поиск банка / МФО / ИНН...")
+        self.edit_cred_search.setFixedHeight(32)
+        self.edit_cred_search.textChanged.connect(self._populate_creditors_list)
+        left_col.addWidget(self.edit_cred_search)
+
+        self.creditors_list = QListWidget()
+        self.creditors_list.setObjectName("regionsListWidget")
+        self.creditors_list.setFixedWidth(260)
+        self.creditors_list.currentRowChanged.connect(self._on_creditor_selected)
+        left_col.addWidget(self.creditors_list, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_add_cred = QPushButton("Добавить")
+        btn_add_cred.setObjectName("secondaryButton")
+        btn_add_cred.setFixedHeight(34)
+        btn_add_cred.setCursor(Qt.PointingHandCursor)
+        btn_add_cred.clicked.connect(self._on_add_creditor)
+        btn_row.addWidget(btn_add_cred, stretch=1)
+
+        btn_del_cred = QPushButton("Удалить")
+        btn_del_cred.setObjectName("secondaryButton")
+        btn_del_cred.setFixedHeight(34)
+        btn_del_cred.setCursor(Qt.PointingHandCursor)
+        btn_del_cred.clicked.connect(self._on_delete_creditor)
+        btn_row.addWidget(btn_del_cred)
+        left_col.addLayout(btn_row)
+
+        layout.addLayout(left_col)
+
+        # Правая колонка: реквизиты выбранного кредитора
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(8, 20, 16, 16)
+        right_col.setSpacing(12)
+
+        def _add_field(label_text: str, widget: QWidget):
+            box = QVBoxLayout()
+            box.setSpacing(4)
+            lbl = QLabel(label_text)
+            lbl.setObjectName("fieldLabel")
+            box.addWidget(lbl)
+            box.addWidget(widget)
+            right_col.addLayout(box)
+
+        self.edit_cred_name = QLineEdit()
+        self.edit_cred_name.setFixedHeight(34)
+        self.edit_cred_name.setPlaceholderText("Например: ПАО Сбербанк")
+        _add_field("Полное наименование кредитора:", self.edit_cred_name)
+
+        self.edit_cred_aliases = QLineEdit()
+        self.edit_cred_aliases.setFixedHeight(34)
+        self.edit_cred_aliases.setPlaceholderText("Через запятую: Сбербанк, Сбер")
+        _add_field("Короткие названия / алиасы (для поиска и парсера БКИ):", self.edit_cred_aliases)
+
+        row_ids = QHBoxLayout()
+        row_ids.setSpacing(12)
+
+        v_inn = QVBoxLayout()
+        v_inn.setSpacing(4)
+        lbl_inn = QLabel("ИНН:")
+        lbl_inn.setObjectName("fieldLabel")
+        self.edit_cred_inn = QLineEdit()
+        self.edit_cred_inn.setFixedHeight(34)
+        self.edit_cred_inn.setPlaceholderText("10 или 12 цифр")
+        v_inn.addWidget(lbl_inn)
+        v_inn.addWidget(self.edit_cred_inn)
+        row_ids.addLayout(v_inn, stretch=1)
+
+        v_ogrn = QVBoxLayout()
+        v_ogrn.setSpacing(4)
+        lbl_ogrn = QLabel("ОГРН:")
+        lbl_ogrn.setObjectName("fieldLabel")
+        self.edit_cred_ogrn = QLineEdit()
+        self.edit_cred_ogrn.setFixedHeight(34)
+        self.edit_cred_ogrn.setPlaceholderText("13 цифр")
+        v_ogrn.addWidget(lbl_ogrn)
+        v_ogrn.addWidget(self.edit_cred_ogrn)
+        row_ids.addLayout(v_ogrn, stretch=1)
+        right_col.addLayout(row_ids)
+
+        self.edit_cred_addr = QTextEdit()
+        self.edit_cred_addr.setObjectName("agencyTextEdit")
+        self.edit_cred_addr.setFixedHeight(88)
+        self.edit_cred_addr.setPlaceholderText("Почтовый / юридический адрес для направления уведомлений и запросов")
+        _add_field("Почтовый / юридический адрес:", self.edit_cred_addr)
+
+        hint_lbl = QLabel(
+            "Справочник используется для автодополнения кредиторов в карточке должника "
+            "и для автоматического подтягивания адресов при импорте кредитных отчётов (НБКИ / ОКБ)."
+        )
+        hint_lbl.setObjectName("hintLabel")
+        hint_lbl.setWordWrap(True)
+        right_col.addWidget(hint_lbl)
+        right_col.addStretch()
+
+        layout.addLayout(right_col, stretch=1)
+
+        self._populate_creditors_list()
+        return page
+
+    def _populate_creditors_list(self, _filter_text: str = ""):
+        self._save_current_displayed_creditor()
+        query = (self.edit_cred_search.text() if hasattr(self, "edit_cred_search") else "").strip().lower()
+        self.creditors_list.blockSignals(True)
+        self.creditors_list.clear()
+        self._filtered_creditor_indices = []
+
+        for idx, item in enumerate(self.creditors_data):
+            name = item.get("name", "")
+            inn = item.get("inn", "")
+            aliases = " ".join(item.get("aliases") or [])
+            haystack = f"{name} {inn} {aliases}".lower()
+            if query and query not in haystack:
+                continue
+            self._filtered_creditor_indices.append(idx)
+            self.creditors_list.addItem(name or "(Без названия)")
+
+        self.creditors_list.blockSignals(False)
+        if self._filtered_creditor_indices:
+            self.creditors_list.setCurrentRow(0)
+            self._display_creditor(self._filtered_creditor_indices[0])
+        else:
+            self._current_creditor_idx = None
+            self.edit_cred_name.clear()
+            self.edit_cred_aliases.clear()
+            self.edit_cred_inn.clear()
+            self.edit_cred_ogrn.clear()
+            self.edit_cred_addr.clear()
+
+    def _on_creditor_selected(self, row: int):
+        if 0 <= row < len(self._filtered_creditor_indices):
+            self._save_current_displayed_creditor()
+            self._display_creditor(self._filtered_creditor_indices[row])
+
+    def _display_creditor(self, idx: int):
+        if idx < 0 or idx >= len(self.creditors_data):
+            return
+        self._current_creditor_idx = idx
+        item = self.creditors_data[idx]
+        self.edit_cred_name.setText(item.get("name", ""))
+        self.edit_cred_aliases.setText(", ".join(item.get("aliases") or []))
+        self.edit_cred_inn.setText(item.get("inn", ""))
+        self.edit_cred_ogrn.setText(item.get("ogrn", ""))
+        self.edit_cred_addr.setPlainText(item.get("address", ""))
+
+    def _save_current_displayed_creditor(self):
+        idx = getattr(self, "_current_creditor_idx", None)
+        if idx is None or idx < 0 or idx >= len(self.creditors_data):
+            return
+        name = self.edit_cred_name.text().strip()
+        aliases = [a.strip() for a in self.edit_cred_aliases.text().split(",") if a.strip()]
+        self.creditors_data[idx] = {
+            "name": name,
+            "aliases": aliases,
+            "inn": self.edit_cred_inn.text().strip(),
+            "ogrn": self.edit_cred_ogrn.text().strip(),
+            "address": self.edit_cred_addr.toPlainText().strip(),
+        }
+        # Обновляем подпись в списке, если строка видна
+        if idx in self._filtered_creditor_indices:
+            row = self._filtered_creditor_indices.index(idx)
+            it = self.creditors_list.item(row)
+            if it:
+                it.setText(name or "(Без названия)")
+
+    def _on_add_creditor(self):
+        name, ok = QInputDialog.getText(
+            self, "Новый кредитор", "Введите наименование банка, МФО или организации:"
+        )
+        if not ok or not name.strip():
+            return
+        self._save_current_displayed_creditor()
+        self.creditors_data.append({
+            "name": name.strip(),
+            "aliases": [],
+            "inn": "",
+            "ogrn": "",
+            "address": "",
+        })
+        new_idx = len(self.creditors_data) - 1
+        self.edit_cred_search.clear()
+        self._populate_creditors_list()
+        if new_idx in self._filtered_creditor_indices:
+            self.creditors_list.setCurrentRow(self._filtered_creditor_indices.index(new_idx))
+
+    def _on_delete_creditor(self):
+        idx = getattr(self, "_current_creditor_idx", None)
+        if idx is None or idx < 0 or idx >= len(self.creditors_data):
+            return
+        name = self.creditors_data[idx].get("name", "кредитора")
+        res = QMessageBox.question(
+            self, "Удалить кредитора",
+            f"Удалить «{name}» из справочника кредиторов?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if res != QMessageBox.Yes:
+            return
+        self.creditors_data.pop(idx)
+        self._current_creditor_idx = None
+        self._populate_creditors_list()
+
     def _on_format_changed(self):
         is_pdf = self.pdf_radio.isChecked()
         self.mode_group.setEnabled(is_pdf)
@@ -1022,14 +1279,14 @@ class SettingsDialog(QDialog):
             self.twoup_radio.setChecked(True)
 
         t = self.app_settings.theme
-        if t == THEME_FEMININE:
-            self.fem_radio.setChecked(True)
-        elif t == THEME_CAPPUCCINO:
-            self.cap_radio.setChecked(True)
-        elif t == THEME_LAVENDER:
-            self.lav_radio.setChecked(True)
-        elif t == THEME_LIME:
+        if t == THEME_LIME:
             self.lime_radio.setChecked(True)
+        elif t == THEME_LAVENDER:
+            self.lavender_radio.setChecked(True)
+        elif t == THEME_SUNSET:
+            self.sunset_radio.setChecked(True)
+        elif t == THEME_DARK:
+            self.dark_radio.setChecked(True)
         else:
             self.light_radio.setChecked(True)
 
@@ -1064,7 +1321,7 @@ class SettingsDialog(QDialog):
         active_path = self._active_signature_path()
         if self._pending_sig_path and os.path.exists(self._pending_sig_path):
             self.lbl_sig_status.setText(
-                f"Выбрана новая подпись ({os.path.basename(self._pending_sig_path)}) — нажмите «Сохранить»"
+                f"Выбрана новая подпись ({os.path.basename(self._pending_sig_path)}) – нажмите «Сохранить»"
             )
             self.lbl_sig_status.setProperty("state", "ok")
             self.btn_open_sig.setEnabled(True)
@@ -1174,7 +1431,7 @@ class SettingsDialog(QDialog):
         b_layout.setSpacing(12)
 
         desc_lbl = QLabel(
-            "Резервная копия — это обычный ZIP-архив с базой данных для переноса на другой "
+            "Резервная копия – это обычный ZIP-архив с базой данных для переноса на другой "
             "компьютер или восстановления. Архив не шифруется: внутри лежат персональные "
             "данные должников, поэтому передавайте его только по защищённому каналу."
         )
@@ -1515,8 +1772,8 @@ class SettingsDialog(QDialog):
         """Проверяет 10 обязательных полей реквизитов АУ.
 
         Для полей с маской дополнительно проверяется полное количество
-        цифр (телефон — 11, ИНН ФУ — 12, СНИЛС — 11, ОГРН СРО — 13,
-        ИНН СРО — 10). Возвращает ``(список названий, список полей)``;
+        цифр (телефон – 11, ИНН ФУ – 12, СНИЛС – 11, ОГРН СРО – 13,
+        ИНН СРО – 10). Возвращает ``(список названий, список полей)``;
         проблемные поля подсвечиваются свойством ``invalid``.
         """
         missing, invalid = [], []
@@ -1560,14 +1817,14 @@ class SettingsDialog(QDialog):
 
         # 1. General & Report
         self.app_settings.output_dir = self.dir_edit.text().strip()
-        if self.fem_radio.isChecked():
-            theme = THEME_FEMININE
-        elif self.cap_radio.isChecked():
-            theme = THEME_CAPPUCCINO
-        elif self.lav_radio.isChecked():
-            theme = THEME_LAVENDER
-        elif self.lime_radio.isChecked():
+        if self.lime_radio.isChecked():
             theme = THEME_LIME
+        elif self.lavender_radio.isChecked():
+            theme = THEME_LAVENDER
+        elif self.sunset_radio.isChecked():
+            theme = THEME_SUNSET
+        elif self.dark_radio.isChecked():
+            theme = THEME_DARK
         else:
             theme = THEME_LIGHT
         self.app_settings.theme = theme
@@ -1604,6 +1861,13 @@ class SettingsDialog(QDialog):
         # 4. Save displayed region & file
         self._save_current_displayed_region()
         self._save_regions_to_file()
+
+        # 5. Save creditors directory
+        self._save_current_displayed_creditor()
+        try:
+            save_creditors_db(self.creditors_data)
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка сохранения", f"Не удалось сохранить справочник кредиторов:\n{exc}")
 
         self.settings_saved.emit()
         self.accept()

@@ -40,12 +40,12 @@ class _PassportOcrWorker(QThread):
         super().__init__(parent)
         self._source = source
 
-    def run(self):  # noqa: D102 — Qt-хук
+    def run(self):  # noqa: D102 – Qt-хук
         try:
             from core.passport_parser import parse_passport_image
 
             data = parse_passport_image(self._source)
-        except Exception as exc:  # noqa: BLE001 — пользователю нужен текст, не трейсбек
+        except Exception as exc:  # noqa: BLE001 – пользователю нужен текст, не трейсбек
             self.failed.emit(str(exc))
         else:
             self.parsed.emit(data)
@@ -588,7 +588,7 @@ class DebtorEditDialog(QDialog):
         """Подставляет распознанные значения в поля карточки.
 
         Паспортные реквизиты заполняются всегда, когда распознаны. ФИО, дата
-        и место рождения — только если поля пустые: их могло уже заполнить
+        и место рождения – только если поля пустые: их могло уже заполнить
         распознавание судебного акта, и затирать его нельзя.
         """
         data = data or {}
@@ -630,7 +630,7 @@ class DebtorEditDialog(QDialog):
             )
         else:
             self._set_passport_status(
-                "Текст на фото не распознан — попробуйте снимок крупнее и без бликов.",
+                "Текст на фото не распознан – попробуйте снимок крупнее и без бликов.",
                 "warn",
             )
 
@@ -658,7 +658,7 @@ class DebtorEditDialog(QDialog):
         return super().eventFilter(obj, event)
 
     def _paste_passport_from_clipboard(self) -> bool:
-        """Распознаёт картинку из буфера. ``False`` — обычная вставка текста."""
+        """Распознаёт картинку из буфера. ``False`` – обычная вставка текста."""
         if self._passport_worker is not None:
             return False
 
@@ -774,7 +774,7 @@ class DebtorEditDialog(QDialog):
 
         fio = self.edit_debtor_fio.text().strip()
         if not fio:
-            problems.append("«ФИО должника» — обязательное поле")
+            problems.append("«ФИО должника» – обязательное поле")
             self._mark_invalid(self.edit_debtor_fio)
             first_bad = self.edit_debtor_fio
 
@@ -792,14 +792,14 @@ class DebtorEditDialog(QDialog):
             digits_entered = len(re.sub(r"\D", "", text))
             if digits_entered != digits_expected:
                 problems.append(
-                    f"«{title}» — заполнено не полностью: "
+                    f"«{title}» – заполнено не полностью: "
                     f"{digits_entered} из {digits_expected} цифр"
                 )
             elif is_date:
                 try:
                     datetime.strptime(text, "%d.%m.%Y")
                 except ValueError:
-                    problems.append(f"«{title}» — некорректная календарная дата ({text})")
+                    problems.append(f"«{title}» – некорректная календарная дата ({text})")
                 else:
                     continue
             else:
@@ -823,7 +823,7 @@ class DebtorEditDialog(QDialog):
 
     def _save_and_accept(self):
         if not self._validate_required_fields():
-            return  # есть незаполненные поля — диалог не закрываем
+            return  # есть незаполненные поля – диалог не закрываем
         data = self.get_data_dict()
         self.debtor_saved.emit(data)
         self.accept()

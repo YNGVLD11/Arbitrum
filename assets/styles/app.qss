@@ -329,7 +329,7 @@ QCheckBox::indicator {
 }
 
 QRadioButton::indicator:unchecked {
-    image: url("@icons_dir/radio_unchecked.png");
+    image: url("@icons_dir/radio_unchecked_@theme.png");
 }
 
 QRadioButton::indicator:checked {
@@ -337,7 +337,7 @@ QRadioButton::indicator:checked {
 }
 
 QCheckBox::indicator:unchecked {
-    image: url("@icons_dir/checkbox_unchecked.png");
+    image: url("@icons_dir/checkbox_unchecked_@theme.png");
 }
 
 QCheckBox::indicator:checked {
@@ -485,7 +485,7 @@ QScrollBar::sub-line:horizontal {
 QLineEdit,
 QTextEdit,
 QPlainTextEdit {
-    background-color: @surface;
+    background-color: @input_bg;
     border: @border_w solid @border;
     border-radius: @radius;
     padding: @pad_input;
@@ -507,7 +507,7 @@ QLineEdit:focus {
 }
 
 QLineEdit#formLineEdit {
-    background-color: @surface;
+    background-color: @input_bg;
     border: @border_w solid @border;
     border-radius: @radius;
     padding: @pad_input_compact;
@@ -517,7 +517,7 @@ QLineEdit#formLineEdit {
 
 QLineEdit#formLineEdit:focus {
     border: @border_w solid @accent;
-    background-color: @surface_2;
+    background-color: @surface;
 }
 
 QLineEdit#formLineEdit[invalid="true"] {
@@ -545,7 +545,7 @@ QGroupBox:disabled::title {
 }
 
 QDateEdit {
-    background-color: @surface;
+    background-color: @input_bg;
     border: @border_w solid @border;
     border-radius: @radius;
     padding: @pad_input_compact;
@@ -575,7 +575,7 @@ QDateEdit::drop-down {
 }
 
 QDateEdit::down-arrow {
-    image: url("@icons_dir/arrow_down_dark.png");
+    image: url("@icons_dir/arrow_down_@theme.png");
     width: 12px;
     height: 12px;
 }
@@ -1229,7 +1229,7 @@ QTableCornerButton::section {
 /* --------------------------------------------------------------- combobox -- */
 
 QComboBox {
-    background-color: @surface;
+    background-color: @input_bg;
     border: @border_w solid @border;
     border-radius: @radius;
     padding: @pad_combo;
@@ -1256,7 +1256,7 @@ QComboBox::drop-down {
 }
 
 QComboBox::down-arrow {
-    image: url("@icons_dir/arrow_down_dark.png");
+    image: url("@icons_dir/arrow_down_@theme.png");
     width: @icon_sm;
     height: @icon_sm;
 }
@@ -1376,4 +1376,106 @@ QLabel#signatureThumb {
 QLabel#signatureThumb[hasSignature="true"]:hover {
     border-color: @accent;
     background-color: @surface;
+}
+
+/* ------------------------------------------------ v2.0 CRM карточки и кнопки */
+
+QFrame#creditorRowCard {
+    background-color: @surface_2;
+    border: @border_w solid @border;
+    border-radius: @radius;
+}
+
+QFrame#creditorRowCard:hover {
+    border-color: @border_hover;
+}
+
+QPushButton#dangerIconButton {
+    background-color: transparent;
+    color: @text_muted;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    font-weight: 700;
+    padding: 0px;
+}
+
+QPushButton#dangerIconButton:hover {
+    background-color: @danger_bg;
+    color: @danger_text;
+    border-color: @danger_border;
+}
+
+QPushButton#secondaryButton[active="true"] {
+    background-color: @accent;
+    color: @text_on_accent;
+    border-color: @accent;
+    font-weight: 600;
+}
+
+/* ------------------------------------------------ вкладки досье (QTabWidget) */
+
+QTabWidget::pane {
+    background-color: @workspace;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    top: -1px;
+    padding: 6px;
+}
+
+QTabBar::tab {
+    background-color: @tab_inactive_bg;
+    color: @text;
+    border: @border_w solid @border;
+    border-bottom: none;
+    border-top-left-radius: @radius;
+    border-top-right-radius: @radius;
+    padding: 8px 16px;
+    margin-right: 4px;
+    font-size: @fs_sm;
+    font-weight: 600;
+}
+
+QTabBar::tab:hover:!selected {
+    background-color: @btn_bg_hover;
+    color: @text_strong;
+}
+
+QTabBar::tab:selected {
+    background-color: @tab_active_bg;
+    color: @text_on_accent;
+    border-color: @tab_active_bg;
+    font-weight: 700;
+}
+
+/* ------------------------------------------------ список дел с акцентной полосой */
+
+QListWidget#debtorsListWidget {
+    background-color: @surface;
+    border: @border_w solid @border;
+    border-radius: @radius;
+    padding: @space_4;
+    outline: none;
+}
+
+QListWidget#debtorsListWidget::item {
+    padding: 8px 10px;
+    border-radius: @radius;
+    border: @border_w solid transparent;
+    border-bottom: 1px solid @border_soft;
+    color: @text;
+    background: transparent;
+    margin: 2px 0px;
+}
+
+QListWidget#debtorsListWidget::item:hover {
+    background-color: @surface_hover;
+    border-color: @border;
+}
+
+QListWidget#debtorsListWidget::item:selected {
+    background-color: @selection_bg;
+    color: @selection_text;
+    border: @border_w solid @border;
+    border-left: 4px solid @accent;
+    font-weight: 600;
 }

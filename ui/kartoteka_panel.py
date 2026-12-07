@@ -743,7 +743,7 @@ class KartotekaPanel(QWidget):
                 title_text="Согласие АУ успешно сформировано!",
                 subtitle_text="Заявление-согласие подготовлено и сохранено",
             )
-            dlg.setWindowTitle("Согласие сформировано — Арбитрум")
+            dlg.setWindowTitle("Согласие сформировано – Арбитрум")
             dlg.exec()
 
         def on_error(msg):
@@ -769,9 +769,9 @@ class KartotekaPanel(QWidget):
         case_number = (self.selected_debtor.get("case_number") or "").strip()
         target_dir = get_debtor_dir(base_out, debtor_fio, case_number, subfolder="Публикации", create=True)
 
-        kom_path = os.path.join(target_dir, build_doc_filename("Публикация — Коммерсантъ", debtor_fio, ".docx"))
+        kom_path = os.path.join(target_dir, build_doc_filename("Публикация – Коммерсантъ", debtor_fio, ".docx"))
         kom_pdf_path = os.path.splitext(kom_path)[0] + ".pdf"
-        efrsb_path = os.path.join(target_dir, build_doc_filename("Публикация — ЕФРСБ", debtor_fio, ".docx"))
+        efrsb_path = os.path.join(target_dir, build_doc_filename("Публикация – ЕФРСБ", debtor_fio, ".docx"))
 
         debtor_snapshot = dict(self.selected_debtor)
         settings_ref = self.settings
@@ -797,7 +797,7 @@ class KartotekaPanel(QWidget):
                 title_text="Письма в ЕФРСБ и Коммерсантъ сформированы!",
                 subtitle_text="Документы для публикаций подготовлены и сохранены",
             )
-            dlg.setWindowTitle("Письма сформированы — Арбитрум")
+            dlg.setWindowTitle("Письма сформированы – Арбитрум")
             dlg.exec()
 
         def on_error(msg):
@@ -965,7 +965,7 @@ class KartotekaPanel(QWidget):
                 QMessageBox.warning(
                     self, "Данные не распознаны",
                     "Из документа не удалось извлечь ФИО должника.\n"
-                    "Возможно, это скан без текстового слоя — заполните карточку вручную."
+                    "Возможно, это скан без текстового слоя – заполните карточку вручную."
                 )
                 return
             dlg = DebtorEditDialog(debtor_data=parsed, debtor_id=None, parent=self)

@@ -38,7 +38,7 @@ class InquirySuccessDialog(QDialog):
         self.title_text = title_text
         self.subtitle_text = subtitle_text
 
-        self.setWindowTitle("Запросы сформированы — Арбитрум")
+        self.setWindowTitle("Запросы сформированы – Арбитрум")
         self.setWindowIcon(get_app_icon())
         self.setMinimumWidth(500)
         self.setModal(True)

@@ -70,7 +70,7 @@ def setup_logging(level: int = logging.INFO) -> None:
         # Не роняем приложение из-за того, что не удалось открыть лог.
         pass
 
-    # В оконной сборке stdout/stderr отсутствуют — проверяем, а не полагаемся.
+    # В оконной сборке stdout/stderr отсутствуют – проверяем, а не полагаемся.
     if sys.stderr is not None:
         console = logging.StreamHandler(sys.stderr)
         console.setFormatter(formatter)

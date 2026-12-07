@@ -4,7 +4,7 @@
 
 Виджеты не задают цвета, отступы и скругления в коде: они получают
 ``objectName`` (или динамическое свойство), а нужные правила подставляет
-единственный файл стилей. Тема меняет только цвета — геометрия общая.
+единственный файл стилей. Тема меняет только цвета – геометрия общая.
 """
 
 from __future__ import annotations
@@ -36,337 +36,361 @@ from core.logging_setup import get_logger
 logger = get_logger(__name__)
 
 # --------------------------------------------------------------------------- #
-# Идентификаторы тем
+# Идентификаторы тем (Небо, Природа, Лаванда, Закат, Ночь)
 # --------------------------------------------------------------------------- #
 
-THEME_LIGHT = "light"
-THEME_FEMININE = "feminine"
-THEME_CAPPUCCINO = "cappuccino"
-THEME_LAVENDER = "lavender"
-THEME_LIME = "lime"
+THEME_LIGHT = "light"        # Небо
+THEME_LIME = "lime"          # Природа
+THEME_LAVENDER = "lavender"  # Лаванда
+THEME_SUNSET = "sunset"      # Закат
+THEME_DARK = "dark"          # Ночь
 
-THEME_IDS = (THEME_LIGHT, THEME_FEMININE, THEME_CAPPUCCINO, THEME_LAVENDER, THEME_LIME)
+# Алиасы для совместимости со старыми ссылками
+THEME_FEMININE = THEME_LIGHT
+THEME_CAPPUCCINO = THEME_SUNSET
+
+THEME_IDS = (THEME_LIGHT, THEME_LIME, THEME_LAVENDER, THEME_SUNSET, THEME_DARK)
 
 # --------------------------------------------------------------------------- #
 # Палитры: только цвета. Ключи одинаковы для всех тем.
 # --------------------------------------------------------------------------- #
 
 _LIGHT = {
-    "dialog_bg": "#F0F9FF",
+    # Небо – светлая холодная голубая тема
+    "dialog_bg": "#EAF2FC",
+    "workspace": "#E5EFFB",
+    "sidebar_bg": "#F7FAFF",
     "surface": "#FFFFFF",
-    "surface_2": "#F8FAFC",
-    "surface_hover": "#F0F9FF",
-    "surface_hover2": "#E2E8F0",
-    "border": "#CBD5E1",
-    "border_soft": "#E2E8F0",
-    "border_accent": "#BAE6FD",
-    "border_hover": "#94A3B8",
-    "btn_bg": "#F0F7FF",
-    "btn_bg_hover": "#F1F5F9",
-    "btn_bg_pressed": "#E2E8F0",
-    "btn_bg_disabled": "#F8FAFC",
-    "btn_border": "#BFDBFE",
-    "btn_border_hover": "#64748B",
-    "text": "#0F172A",
-    "text_strong": "#1E293B",
-    "text_muted": "#64748B",
-    "text_subtle": "#64748B",
-    "text_disabled": "#94A3B8",
-    "text_nav": "#334155",
+    "surface_2": "#F8FAFD",
+    "input_bg": "#F8FAFD",
+    "surface_hover": "#E8F1FF",
+    "surface_hover2": "#DCEAFF",
+    "border": "#B8CCE6",
+    "border_soft": "#DCE9F9",
+    "border_accent": "#B8CCE6",
+    "border_hover": "#8CA3C0",
+    "btn_bg": "#DCE9FC",
+    "btn_bg_hover": "#CBDEFA",
+    "btn_bg_pressed": "#B7D0F5",
+    "btn_bg_disabled": "#F8FAFD",
+    "btn_border": "#A9C3E8",
+    "btn_border_hover": "#2864E8",
+    "text": "#17243A",
+    "text_strong": "#17243A",
+    "text_muted": "#65758C",
+    "text_subtle": "#65758C",
+    "text_disabled": "#9AA9BC",
+    "text_nav": "#17243A",
     "text_on_accent": "#FFFFFF",
-    "accent": "#2563EB",
-    "accent_hover": "#1D4ED8",
-    "accent_pressed": "#1E40AF",
-    "accent_text": "#0369A1",
-    "divider": "#94A3B8",
-    "selection_bg": "#EFF6FF",
-    "selection_hover": "#E0F2FE",
-    "selection_text": "#1D4ED8",
-    "sidebar_bg": "rgba(255, 255, 255, 0.92)",
-    "glass_strong": "rgba(255, 255, 255, 0.95)",
-    "tooltip_bg": "#1E293B",
-    "tooltip_text": "#F8FAFC",
-    "tooltip_border": "#475569",
-    "scrollbar_track": "#F1F5F9",
-    "scrollbar_handle": "#94A3B8",
-    "scrollbar_handle_hover": "#64748B",
-    "progress_track": "#E2E8F0",
-    "danger_text": "#E11D48",
-    "danger_bg": "#FFF1F2",
-    "danger_bg_hover": "#FFE4E6",
-    "danger_border": "#FECDD3",
-    "danger_border_hover": "#FDA4AF",
-    "dash": "#38BDF8",
+    "accent": "#2864E8",
+    "accent_hover": "#1F55CC",
+    "accent_pressed": "#1948B5",
+    "accent_text": "#2864E8",
+    "tab_active_bg": "#2864E8",
+    "tab_inactive_bg": "#D5E4FA",
+    "divider": "#C9D9EF",
+    "selection_bg": "#E3EDFF",
+    "selection_hover": "#DCEAFF",
+    "selection_text": "#17243A",
+    "glass_strong": "#FFFFFF",
+    "tooltip_bg": "#17243A",
+    "tooltip_text": "#F7FAFF",
+    "tooltip_border": "#65758C",
+    "scrollbar_track": "#E5EFFB",
+    "scrollbar_handle": "#B5C7DF",
+    "scrollbar_handle_hover": "#65758C",
+    "progress_track": "#DCE9F9",
+    "danger_text": "#D94C5C",
+    "danger_bg": "#FDECEF",
+    "danger_bg_hover": "#FAD8DE",
+    "danger_border": "#F3B6C0",
+    "danger_border_hover": "#D94C5C",
+    "dash": "#2864E8",
     "success": "#16A34A",
-    "success_bg": "#F0FDF4",
+    "success_bg": "#ECFDF3",
     "success_border": "#BBF7D0",
     "warning": "#B45309",
     "warning_bg": "#FFFBEB",
     "warning_border": "#FDE68A",
-    # Дополнительные роли: используются отдельными правилами app.qss.
-    "surface_soft": "#F8FAFC",
-    "accent_ink": "#0369A1",
-    "accent_outline": "#1D4ED8",
-    "badge_bg": "#2563EB",
+    "surface_soft": "#F8FAFD",
+    "accent_ink": "#1F55CC",
+    "accent_outline": "#2864E8",
+    "badge_bg": "#2864E8",
     "badge_text": "#FFFFFF",
-    "badge_bg_selected": "#1D4ED8",
+    "badge_bg_selected": "#1F55CC",
 }
 
-_FEMININE = {
-    "dialog_bg": "#FFF0F3",
+_LIME = {
+    # Природа – мягкая светлая зелёная тема (шалфей, мята, молочный)
+    "dialog_bg": "#EAF1E8",
+    "workspace": "#E5EEE5",
+    "sidebar_bg": "#F5F8F2",
     "surface": "#FFFFFF",
-    "surface_2": "#FFE5EC",
-    "surface_hover": "#FFE5EC",
-    "surface_hover2": "#FFCCD5",
-    "border": "#FFB3C1",
-    "border_soft": "#FFCCD5",
-    "border_accent": "#FFCCD5",
-    "border_hover": "#FF758F",
-    "btn_bg": "#FFE5EC",
-    "btn_bg_hover": "#FFCCD5",
-    "btn_bg_pressed": "#FFB3C1",
-    "btn_bg_disabled": "#FFF0F3",
-    "btn_border": "#FFB3C1",
-    "btn_border_hover": "#FF758F",
-    "text": "#38272F",
-    "text_strong": "#590D22",
-    "text_muted": "#800F2F",
-    "text_subtle": "#A4133C",
-    "text_disabled": "#B5798B",
-    "text_nav": "#800F2F",
+    "surface_2": "#F8FAF6",
+    "input_bg": "#F8FAF6",
+    "surface_hover": "#E7F1E9",
+    "surface_hover2": "#D9EADF",
+    "border": "#B4D0BE",
+    "border_soft": "#DCEBE0",
+    "border_accent": "#B4D0BE",
+    "border_hover": "#8AA896",
+    "btn_bg": "#D9ECDF",
+    "btn_bg_hover": "#C7E2D0",
+    "btn_bg_pressed": "#B2D6BF",
+    "btn_bg_disabled": "#F8FAF6",
+    "btn_border": "#A4C9B1",
+    "btn_border_hover": "#27875C",
+    "text": "#1C3029",
+    "text_strong": "#1C3029",
+    "text_muted": "#718278",
+    "text_subtle": "#718278",
+    "text_disabled": "#A1B0A5",
+    "text_nav": "#1C3029",
     "text_on_accent": "#FFFFFF",
-    "accent": "#FF4D6D",
-    "accent_hover": "#FF758F",
-    "accent_pressed": "#C9184A",
-    "accent_text": "#A4133C",
-    "divider": "#FFB3C1",
-    "selection_bg": "#FFE5EC",
-    "selection_hover": "#FFCCD5",
-    "selection_text": "#A4133C",
-    "sidebar_bg": "rgba(255, 255, 255, 0.92)",
-    "glass_strong": "rgba(255, 255, 255, 0.95)",
-    "tooltip_bg": "#38272F",
-    "tooltip_text": "#FFF0F3",
-    "tooltip_border": "#800F2F",
-    "scrollbar_track": "#FFE5EC",
-    "scrollbar_handle": "#FFB3C1",
-    "scrollbar_handle_hover": "#FF758F",
-    "progress_track": "#FFCCD5",
-    "danger_text": "#C9184A",
-    "danger_bg": "#FFF0F3",
-    "danger_bg_hover": "#FFE5EC",
-    "danger_border": "#FFB3C1",
-    "danger_border_hover": "#FFCCD5",
-    "dash": "#FF758F",
-    "success": "#15803D",
-    "success_bg": "#F0FDF4",
-    "success_border": "#BBF7D0",
-    "warning": "#A16207",
-    "warning_bg": "#FFF7E5",
-    "warning_border": "#FCE3A6",
-    # Дополнительные роли: используются отдельными правилами app.qss.
-    "surface_soft": "#FFE5EC",
-    "accent_ink": "#A4133C",
-    "accent_outline": "#FF758F",
-    "badge_bg": "#FF4D6D",
+    "accent": "#27875C",
+    "accent_hover": "#20744E",
+    "accent_pressed": "#195F40",
+    "accent_text": "#27875C",
+    "tab_active_bg": "#27875C",
+    "tab_inactive_bg": "#D3E6D8",
+    "divider": "#C9DED0",
+    "selection_bg": "#E1EFE5",
+    "selection_hover": "#D9EADF",
+    "selection_text": "#1C3029",
+    "glass_strong": "#FFFFFF",
+    "tooltip_bg": "#1C3029",
+    "tooltip_text": "#F5F8F2",
+    "tooltip_border": "#718278",
+    "scrollbar_track": "#E5EEE5",
+    "scrollbar_handle": "#B1C9B9",
+    "scrollbar_handle_hover": "#718278",
+    "progress_track": "#DCEBE0",
+    "danger_text": "#C94F55",
+    "danger_bg": "#FCEEEF",
+    "danger_bg_hover": "#F8DBDD",
+    "danger_border": "#EBB8BC",
+    "danger_border_hover": "#C94F55",
+    "dash": "#27875C",
+    "success": "#27875C",
+    "success_bg": "#E9F6EF",
+    "success_border": "#B6DFC8",
+    "warning": "#B45309",
+    "warning_bg": "#FFFBEB",
+    "warning_border": "#FDE68A",
+    "surface_soft": "#F8FAF6",
+    "accent_ink": "#20744E",
+    "accent_outline": "#27875C",
+    "badge_bg": "#27875C",
     "badge_text": "#FFFFFF",
-    "badge_bg_selected": "#FF758F",
+    "badge_bg_selected": "#20744E",
 }
 
-_CAPPUCCINO = {
-    "dialog_bg": "#F2E9E1",
-    "surface": "#FFFFFF",
-    "surface_2": "#F7F1EB",
-    "surface_hover": "#F4EDE4",
-    "surface_hover2": "#EAE0D5",
-    "border": "#D7C7B7",
-    "border_soft": "#EAE0D5",
-    "border_accent": "#D7C7B7",
-    "border_hover": "#9C8573",
-    "btn_bg": "#F4EDE4",
-    "btn_bg_hover": "#EAE0D5",
-    "btn_bg_pressed": "#D7C7B7",
-    "btn_bg_disabled": "#F7F1EB",
-    "btn_border": "#D7C7B7",
-    "btn_border_hover": "#8C5E3C",
-    "text": "#2D241E",
-    "text_strong": "#2D241E",
-    "text_muted": "#7A6453",
-    "text_subtle": "#9C8573",
-    "text_disabled": "#9C8573",
-    "text_nav": "#7A6453",
+_DARK = {
+    # Ночь – тёмная сине-фиолетовая палитра
+    "dialog_bg": "#111525",
+    "workspace": "#151A2B",
+    "sidebar_bg": "#191E32",
+    "surface": "#1D2338",
+    "surface_2": "#222840",
+    "input_bg": "#222840",
+    "surface_hover": "#292D49",
+    "surface_hover2": "#353A5B",
+    "border": "#3E4566",
+    "border_soft": "#282F4A",
+    "border_accent": "#3E4566",
+    "border_hover": "#5A638F",
+    "btn_bg": "#2D3354",
+    "btn_bg_hover": "#3A4168",
+    "btn_bg_pressed": "#47507E",
+    "btn_bg_disabled": "#191E32",
+    "btn_border": "#4B537D",
+    "btn_border_hover": "#7655E8",
+    "text": "#EDF0FA",
+    "text_strong": "#EDF0FA",
+    "text_muted": "#A0A7C0",
+    "text_subtle": "#A0A7C0",
+    "text_disabled": "#747C99",
+    "text_nav": "#EDF0FA",
     "text_on_accent": "#FFFFFF",
-    "accent": "#8C5E3C",
-    "accent_hover": "#6F4528",
-    "accent_pressed": "#5A3722",
-    "accent_text": "#6F4528",
-    "divider": "#9C8573",
-    "selection_bg": "#F4EDE4",
-    "selection_hover": "#EAE0D5",
-    "selection_text": "#6F4528",
-    "sidebar_bg": "rgba(255, 255, 255, 0.92)",
-    "glass_strong": "rgba(255, 255, 255, 0.95)",
-    "tooltip_bg": "#2D241E",
-    "tooltip_text": "#FBF8F5",
-    "tooltip_border": "#7A6453",
-    "scrollbar_track": "#EAE0D5",
-    "scrollbar_handle": "#9C8573",
-    "scrollbar_handle_hover": "#7A6453",
-    "progress_track": "#D7C7B7",
-    "danger_text": "#B3261E",
-    "danger_bg": "#FBF1F0",
-    "danger_bg_hover": "#F7E1DF",
-    "danger_border": "#E8C4C0",
-    "danger_border_hover": "#D19A94",
-    "dash": "#C08A5E",
-    "success": "#2E7D32",
-    "success_bg": "#F2F7EE",
-    "success_border": "#D6E3C8",
-    "warning": "#8A5A16",
-    "warning_bg": "#FAF3E6",
-    "warning_border": "#E6D3AF",
-    # Дополнительные роли: используются отдельными правилами app.qss.
-    "surface_soft": "#F7F1EB",
-    "accent_ink": "#6F4528",
-    "accent_outline": "#6F4528",
-    "badge_bg": "#8C5E3C",
+    "accent": "#7655E8",
+    "accent_hover": "#6847D5",
+    "accent_pressed": "#5939BF",
+    "accent_text": "#9E85F5",
+    "tab_active_bg": "#7655E8",
+    "tab_inactive_bg": "#252B43",
+    "divider": "#343954",
+    "selection_bg": "#2B2A4B",
+    "selection_hover": "#353A5B",
+    "selection_text": "#EDF0FA",
+    "glass_strong": "#1D2338",
+    "tooltip_bg": "#252B43",
+    "tooltip_text": "#EDF0FA",
+    "tooltip_border": "#4B5278",
+    "scrollbar_track": "#151A2B",
+    "scrollbar_handle": "#343954",
+    "scrollbar_handle_hover": "#4B5278",
+    "progress_track": "#252B43",
+    "danger_text": "#E45C72",
+    "danger_bg": "#321D29",
+    "danger_bg_hover": "#422435",
+    "danger_border": "#683346",
+    "danger_border_hover": "#E45C72",
+    "dash": "#7655E8",
+    "success": "#34D399",
+    "success_bg": "#152E28",
+    "success_border": "#225445",
+    "warning": "#FBBF24",
+    "warning_bg": "#2E2514",
+    "warning_border": "#59441D",
+    "surface_soft": "#222840",
+    "accent_ink": "#9E85F5",
+    "accent_outline": "#7655E8",
+    "badge_bg": "#7655E8",
     "badge_text": "#FFFFFF",
-    "badge_bg_selected": "#6F4528",
+    "badge_bg_selected": "#6847D5",
 }
 
 _LAVENDER = {
-    "dialog_bg": "#F5F3FF",
+    # Лаванда – светлая сиренево-фиолетовая палитра
+    "dialog_bg": "#F3EFFE",
+    "workspace": "#ECE5FD",
+    "sidebar_bg": "#F9F7FF",
     "surface": "#FFFFFF",
-    "surface_2": "#FAF8FF",
-    "surface_hover": "#EDE9FE",
-    "surface_hover2": "#DDD6FE",
-    "border": "#DDD6FE",
-    "border_soft": "#EDE9FE",
-    "border_accent": "#DDD6FE",
-    "border_hover": "#8B5CF6",
-    "btn_bg": "#EDE9FE",
-    "btn_bg_hover": "#DDD6FE",
-    "btn_bg_pressed": "#C4B5FD",
+    "surface_2": "#F8F5FF",
+    "input_bg": "#FAF8FF",
+    "surface_hover": "#EAE2FE",
+    "surface_hover2": "#DDD0FC",
+    "border": "#C8B8F4",
+    "border_soft": "#E2D9FB",
+    "border_accent": "#C8B8F4",
+    "border_hover": "#9D84E8",
+    "btn_bg": "#E6DCFD",
+    "btn_bg_hover": "#D6C6FC",
+    "btn_bg_pressed": "#C2ADF9",
     "btn_bg_disabled": "#FAF8FF",
-    "btn_border": "#DDD6FE",
+    "btn_border": "#BDA8F4",
     "btn_border_hover": "#7C3AED",
     "text": "#1E1B4B",
-    "text_strong": "#2E1065",
-    "text_muted": "#4C1D95",
-    "text_subtle": "#8B5CF6",
-    "text_disabled": "#A78BFA",
-    "text_nav": "#4C1D95",
+    "text_strong": "#1E1B4B",
+    "text_muted": "#5E508A",
+    "text_subtle": "#5E508A",
+    "text_disabled": "#9D91C4",
+    "text_nav": "#1E1B4B",
     "text_on_accent": "#FFFFFF",
     "accent": "#7C3AED",
     "accent_hover": "#6D28D9",
-    "accent_pressed": "#4C1D95",
+    "accent_pressed": "#5B21B6",
     "accent_text": "#6D28D9",
-    "divider": "#8B5CF6",
-    "selection_bg": "#EDE9FE",
-    "selection_hover": "#DDD6FE",
-    "selection_text": "#6D28D9",
-    "sidebar_bg": "rgba(255, 255, 255, 0.92)",
-    "glass_strong": "rgba(255, 255, 255, 0.95)",
+    "tab_active_bg": "#7C3AED",
+    "tab_inactive_bg": "#DFD4FC",
+    "divider": "#C8B8F4",
+    "selection_bg": "#EAE2FE",
+    "selection_hover": "#DDD0FC",
+    "selection_text": "#1E1B4B",
+    "glass_strong": "#FFFFFF",
     "tooltip_bg": "#1E1B4B",
-    "tooltip_text": "#FAF8FF",
-    "tooltip_border": "#4C1D95",
-    "scrollbar_track": "#EDE9FE",
-    "scrollbar_handle": "#8B5CF6",
-    "scrollbar_handle_hover": "#6D28D9",
-    "progress_track": "#DDD6FE",
-    "danger_text": "#BE123C",
-    "danger_bg": "#FFF1F2",
-    "danger_bg_hover": "#FFE4E6",
-    "danger_border": "#FECDD3",
-    "danger_border_hover": "#FDA4AF",
-    "dash": "#8B5CF6",
-    "success": "#15803D",
-    "success_bg": "#F1FAF3",
-    "success_border": "#C7F0D4",
+    "tooltip_text": "#F9F7FF",
+    "tooltip_border": "#5E508A",
+    "scrollbar_track": "#ECE5FD",
+    "scrollbar_handle": "#BCA8F0",
+    "scrollbar_handle_hover": "#7C3AED",
+    "progress_track": "#DFD4FC",
+    "danger_text": "#D94C5C",
+    "danger_bg": "#FDECEF",
+    "danger_bg_hover": "#FAD8DE",
+    "danger_border": "#F3B6C0",
+    "danger_border_hover": "#D94C5C",
+    "dash": "#7C3AED",
+    "success": "#16A34A",
+    "success_bg": "#ECFDF3",
+    "success_border": "#BBF7D0",
     "warning": "#B45309",
     "warning_bg": "#FFFBEB",
     "warning_border": "#FDE68A",
-    # Дополнительные роли: используются отдельными правилами app.qss.
     "surface_soft": "#FAF8FF",
     "accent_ink": "#6D28D9",
-    "accent_outline": "#6D28D9",
+    "accent_outline": "#7C3AED",
     "badge_bg": "#7C3AED",
     "badge_text": "#FFFFFF",
     "badge_bg_selected": "#6D28D9",
 }
 
-_LIME = {
-    "dialog_bg": "#F4FBF0",
+_SUNSET = {
+    # Закат – тёплая уютная палитра: кремовый, песочный, персиковый, терракотовый
+    "dialog_bg": "#F8EFE6",
+    "workspace": "#F3E6D8",
+    "sidebar_bg": "#FCF7F1",
     "surface": "#FFFFFF",
-    "surface_2": "#F9FDF6",
-    "surface_hover": "#ECF7E4",
-    "surface_hover2": "#DCF0CE",
-    "border": "#D4EBC5",
-    "border_soft": "#E6F4DC",
-    "border_accent": "#D4EBC5",
-    "border_hover": "#78BE20",
-    "btn_bg": "#ECF7E4",
-    "btn_bg_hover": "#DCF0CE",
-    "btn_bg_pressed": "#C5E4AE",
-    "btn_bg_disabled": "#F9FDF6",
-    "btn_border": "#D4EBC5",
-    "btn_border_hover": "#5E9C14",
-    "text": "#12210D",          # почти чёрный с лёгким хвойным подтоном (как #1E1B4B в лавандовой)
-    "text_strong": "#0D1A09",   # для активных пунктов и заголовков
-    "text_muted": "#2D4A1E",    # для счётчиков ("0 файлов") и навигации (было #3F6226)
-    "text_subtle": "#4B7532",   # для плейсхолдеров и мелких подписей (было #6B9E38 — главная причина бледности)
-    "text_disabled": "#7DA365", # для неактивной кнопки "Собрать pdf-файл" (было #9DC27E)
-    "text_nav": "#2D4A1E",      # пункты левого меню
+    "surface_2": "#FAF3EC",
+    "input_bg": "#FBF7F2",
+    "surface_hover": "#F4E4D6",
+    "surface_hover2": "#EBD4C0",
+    "border": "#DFC9B4",
+    "border_soft": "#EFE2D5",
+    "border_accent": "#DFC9B4",
+    "border_hover": "#C29E80",
+    "btn_bg": "#EFE0D0",
+    "btn_bg_hover": "#E6CEB8",
+    "btn_bg_pressed": "#DCBC9F",
+    "btn_bg_disabled": "#FAF3EC",
+    "btn_border": "#D8BFA7",
+    "btn_border_hover": "#C2654A",
+    "text": "#33211B",
+    "text_strong": "#281914",
+    "text_muted": "#7A5C50",
+    "text_subtle": "#7A5C50",
+    "text_disabled": "#A88E83",
+    "text_nav": "#33211B",
     "text_on_accent": "#FFFFFF",
-    "accent": "#65A30D",
-    "accent_hover": "#4D7C0F",
-    "accent_pressed": "#3F6212",
-    "accent_text": "#3B660B",
-    "divider": "#78BE20",
-    "selection_bg": "#ECF7E4",
-    "selection_hover": "#DCF0CE",
-    "selection_text": "#4D7C0F",
-    "sidebar_bg": "rgba(255, 255, 255, 0.92)",
-    "glass_strong": "rgba(255, 255, 255, 0.95)",
-    "tooltip_bg": "#182912",
-    "tooltip_text": "#F9FDF6",
-    "tooltip_border": "#3F6226",
-    "scrollbar_track": "#ECF7E4",
-    "scrollbar_handle": "#78BE20",
-    "scrollbar_handle_hover": "#4D7C0F",
-    "progress_track": "#D4EBC5",
-    "danger_text": "#BE123C",
-    "danger_bg": "#FFF1F2",
-    "danger_bg_hover": "#FFE4E6",
-    "danger_border": "#FECDD3",
-    "danger_border_hover": "#FDA4AF",
-    "dash": "#78BE20",
-    "success": "#15803D",
-    "success_bg": "#F1FAF3",
-    "success_border": "#C7F0D4",
+    "accent": "#C2654A",
+    "accent_hover": "#AD5339",
+    "accent_pressed": "#94432C",
+    "accent_text": "#B2573D",
+    "tab_active_bg": "#C2654A",
+    "tab_inactive_bg": "#EAD8C7",
+    "divider": "#DFC9B4",
+    "selection_bg": "#F6E4D5",
+    "selection_hover": "#EED4BF",
+    "selection_text": "#33211B",
+    "glass_strong": "#FFFFFF",
+    "tooltip_bg": "#33211B",
+    "tooltip_text": "#FCF7F1",
+    "tooltip_border": "#7A5C50",
+    "scrollbar_track": "#F3E6D8",
+    "scrollbar_handle": "#D4B69C",
+    "scrollbar_handle_hover": "#C2654A",
+    "progress_track": "#EAD8C7",
+    "danger_text": "#C93B4B",
+    "danger_bg": "#FDECEE",
+    "danger_bg_hover": "#FAD8DC",
+    "danger_border": "#F2B8BF",
+    "danger_border_hover": "#C93B4B",
+    "dash": "#D99473",
+    "success": "#27875C",
+    "success_bg": "#E9F6EF",
+    "success_border": "#B6DFC8",
     "warning": "#B45309",
     "warning_bg": "#FFFBEB",
     "warning_border": "#FDE68A",
-    # Дополнительные роли: используются отдельными правилами app.qss.
-    "surface_soft": "#F9FDF6",
-    "accent_ink": "#4D7C0F",
-    "accent_outline": "#4D7C0F",
-    "badge_bg": "#65A30D",
+    "surface_soft": "#FAF3EC",
+    "accent_ink": "#AD5339",
+    "accent_outline": "#C2654A",
+    "badge_bg": "#C2654A",
     "badge_text": "#FFFFFF",
-    "badge_bg_selected": "#4D7C0F",
+    "badge_bg_selected": "#AD5339",
 }
 
 PALETTES: Dict[str, Dict[str, str]] = {
     THEME_LIGHT: _LIGHT,
-    THEME_FEMININE: _FEMININE,
-    THEME_CAPPUCCINO: _CAPPUCCINO,
-    THEME_LAVENDER: _LAVENDER,
     THEME_LIME: _LIME,
+    THEME_LAVENDER: _LAVENDER,
+    THEME_SUNSET: _SUNSET,
+    THEME_DARK: _DARK,
 }
 
 # --------------------------------------------------------------------------- #
 # Метрики: общая геометрия для всех тем.
-# Меняется здесь — меняется во всём приложении.
+# Меняется здесь – меняется во всём приложении.
 # --------------------------------------------------------------------------- #
 
 METRICS: Dict[str, str] = {
@@ -456,7 +480,7 @@ def _qss_path() -> str:
 def _writable_dir(*parts: str) -> str:
     """Каталог для генерируемых ресурсов (иконки индикаторов).
 
-    Всегда в пользовательском профиле: писать в каталог программы нельзя —
+    Всегда в пользовательском профиле: писать в каталог программы нельзя –
     после установки в Program Files он только для чтения.
     """
     if getattr(sys, "frozen", False):
@@ -480,51 +504,46 @@ def palette(theme: str = THEME_LIGHT) -> Dict[str, str]:
 
 
 def color(role: str, theme: str = THEME_LIGHT) -> str:
-    """Цвет по семантической роли — для мест, где QSS неприменим (QPainter)."""
+    """Цвет по семантической роли – для мест, где QSS неприменим (QPainter)."""
     return palette(theme).get(role, "#000000")
 
 
 def _ensure_indicator_icons() -> str:
-    """Рисует иконки радио/чекбоксов для всех тем и возвращает каталог.
-
-    Идемпотентно: если файлы уже есть — ничего не делает.
-    """
+    """Рисует иконки радио/чекбоксов/стрелок для всех тем и возвращает каталог."""
     icons_dir = _writable_dir("icons")
-    needed = ["radio_unchecked.png", "checkbox_unchecked.png", "arrow_down_dark.png"]
+    needed = []
     for theme_id in THEME_IDS:
-        needed.append(f"radio_checked_{theme_id}.png")
-        needed.append(f"checkbox_checked_{theme_id}.png")
+        needed.extend([
+            f"radio_unchecked_{theme_id}.png",
+            f"checkbox_unchecked_{theme_id}.png",
+            f"radio_checked_{theme_id}.png",
+            f"checkbox_checked_{theme_id}.png",
+            f"arrow_down_{theme_id}.png",
+        ])
     if all(os.path.exists(os.path.join(icons_dir, name)) for name in needed):
         return icons_dir
     if QApplication.instance() is None:
-        # QPixmap требует QGuiApplication. Вызывающий код получит путь, а
-        # генерация произойдёт при первом apply_theme() — кэш QSS до этого
-        # не фиксируется (см. build_qss).
         return icons_dir
 
-    surface = palette(THEME_LIGHT)["surface"]
-    idle = palette(THEME_LIGHT)["text_subtle"]
-
-    def draw(filename: str, *, shape: str, color_hex: str, checked: bool) -> None:
-        """Одна иконка индикатора: круглая (radio) или квадратная (checkbox)."""
+    def draw(filename: str, *, shape: str, border_hex: str, fill_hex: str, check_hex: str, checked: bool) -> None:
         pm = QPixmap(20, 20)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing, True)
         if shape == "radio":
-            p.setPen(QPen(QColor(color_hex), 2))
-            p.setBrush(QBrush(QColor(surface)))
+            p.setPen(QPen(QColor(border_hex), 2))
+            p.setBrush(QBrush(QColor(fill_hex)))
             p.drawEllipse(2, 2, 16, 16)
             if checked:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QBrush(QColor(color_hex)))
+                p.setBrush(QBrush(QColor(border_hex)))
                 p.drawEllipse(5, 5, 10, 10)
         else:
-            p.setPen(QPen(QColor(color_hex), 1 if checked else 2))
-            p.setBrush(QBrush(QColor(color_hex) if checked else QColor(surface)))
+            p.setPen(QPen(QColor(border_hex), 1.5 if checked else 2))
+            p.setBrush(QBrush(QColor(border_hex) if checked else QColor(fill_hex)))
             p.drawRoundedRect(2, 2, 16, 16, 4, 4)
             if checked:
-                pen = QPen(QColor(surface), 2)
+                pen = QPen(QColor(check_hex), 2)
                 pen.setCapStyle(Qt.RoundCap)
                 pen.setJoinStyle(Qt.RoundJoin)
                 p.setPen(pen)
@@ -536,29 +555,35 @@ def _ensure_indicator_icons() -> str:
         p.end()
         pm.save(os.path.join(icons_dir, filename))
 
-    draw("radio_unchecked.png", shape="radio", color_hex=idle, checked=False)
-    draw("checkbox_unchecked.png", shape="checkbox", color_hex=idle, checked=False)
     for theme_id in THEME_IDS:
-        accent_hex = palette(theme_id)["accent"]
-        draw(f"radio_checked_{theme_id}.png", shape="radio", color_hex=accent_hex, checked=True)
-        draw(f"checkbox_checked_{theme_id}.png", shape="checkbox", color_hex=accent_hex, checked=True)
+        pal = palette(theme_id)
+        accent_hex = pal["accent"]
+        idle_border = pal["text_disabled"]
+        idle_fill = pal["input_bg"]
+        check_hex = pal["text_on_accent"]
 
-    # Стрелка выпадающего списка.
-    pm = QPixmap(16, 16)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    pen = QPen(QColor(palette(THEME_LIGHT)["text_muted"]), 2)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    p.setPen(pen)
-    path = QPainterPath()
-    path.moveTo(4, 6)
-    path.lineTo(8, 10)
-    path.lineTo(12, 6)
-    p.drawPath(path)
-    p.end()
-    pm.save(os.path.join(icons_dir, "arrow_down_dark.png"))
+        draw(f"radio_unchecked_{theme_id}.png", shape="radio", border_hex=idle_border, fill_hex=idle_fill, check_hex=check_hex, checked=False)
+        draw(f"checkbox_unchecked_{theme_id}.png", shape="checkbox", border_hex=idle_border, fill_hex=idle_fill, check_hex=check_hex, checked=False)
+        draw(f"radio_checked_{theme_id}.png", shape="radio", border_hex=accent_hex, fill_hex=idle_fill, check_hex=check_hex, checked=True)
+        draw(f"checkbox_checked_{theme_id}.png", shape="checkbox", border_hex=accent_hex, fill_hex=idle_fill, check_hex=check_hex, checked=True)
+
+        # Стрелка выпадающего списка
+        pm = QPixmap(16, 16)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        pen = QPen(QColor(pal["text_muted"]), 2)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        path = QPainterPath()
+        path.moveTo(4, 6)
+        path.lineTo(8, 10)
+        path.lineTo(12, 6)
+        p.drawPath(path)
+        p.end()
+        pm.save(os.path.join(icons_dir, f"arrow_down_{theme_id}.png"))
+
     return icons_dir
 
 
@@ -590,7 +615,7 @@ def build_qss(theme: str = THEME_LIGHT) -> str:
 
     result = _TOKEN_RE.sub(replace, template)
     if missing:
-        # Незаполненный токен — ошибка разработчика, а не повод молча рисовать
+        # Незаполненный токен – ошибка разработчика, а не повод молча рисовать
         # чёрный прямоугольник. Падаем громко, но не ломаем запуск приложения.
         raise KeyError(f"Неизвестные токены в app.qss: {sorted(missing)}")
 
@@ -788,7 +813,7 @@ class FeminineBackgroundPainter:
 
 
 class SolidBackgroundPainter:
-    """Ровная одноцветная подложка без градиентов — минималистичные темы.
+    """Ровная одноцветная подложка без градиентов – минималистичные темы.
 
     Карточки белые, поэтому фон окна остаётся нейтральным (``dialog_bg``):
     никаких пятен и градиентов, только чистый цвет темы.
@@ -801,14 +826,7 @@ class SolidBackgroundPainter:
         painter.fillRect(rect, self._color)
 
 
-# Темы с ровным фоном: роль палитры, цвет которой идёт в подложку окна.
-_SOLID_BACKGROUNDS = {THEME_LIME: "dialog_bg"}
-
-
+# Все три темы (Небо, Природа, Ночь) используют ровный фон dialog_bg.
 def make_background_painter(theme: str):
-    """Возвращает painter фона для темы (светлая — по умолчанию)."""
-    if theme == THEME_FEMININE:
-        return FeminineBackgroundPainter()
-    if theme in _SOLID_BACKGROUNDS:
-        return SolidBackgroundPainter(palette(theme)[_SOLID_BACKGROUNDS[theme]])
-    return BlobBackgroundPainter(**_BLOB_BACKGROUNDS.get(theme, _BLOB_BACKGROUNDS[THEME_LIGHT]))
+    """Возвращает painter фона для темы."""
+    return SolidBackgroundPainter(palette(theme)["dialog_bg"])

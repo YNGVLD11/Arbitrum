@@ -69,7 +69,7 @@ class BuildProgressDialog(QDialog):
         layout.addLayout(bottom_layout)
 
     def set_progress(self, percent: int, message: str):
-        # Прогресс приходит сигналом из рабочего потока — Qt сам обновит
+        # Прогресс приходит сигналом из рабочего потока – Qt сам обновит
         # интерфейс в цикле событий. Ручной processEvents() здесь создавал
         # реентерабельность: пользователь мог запустить операцию повторно.
         self.progress_bar.setValue(percent)

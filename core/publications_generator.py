@@ -361,20 +361,24 @@ def generate_consent_doc(debtor_data: dict, manager_settings, output_path: str):
     case_number = debtor_data.get("case_number") or raw.get("case_number") or ""
 
     mgr_fio = getattr(manager_settings, "manager_fio", "") or ""
+    mgr_fio_gen_cfg = (getattr(manager_settings, "manager_fio_gen", "") or "").strip()
+    mgr_gender_cfg = (getattr(manager_settings, "manager_gender", "") or "").strip().lower()
     mgr_addr = getattr(manager_settings, "manager_corr_address", "") or ""
     mgr_sro = getattr(manager_settings, "manager_sro", "") or ""
 
     # Падеж управляющего в шапке (от кого)
-    mgr_gent = inflect_fio(mgr_fio, "gent") or mgr_fio
+    mgr_gent = mgr_fio_gen_cfg or inflect_fio(mgr_fio, "gent") or mgr_fio
     # Падеж должника (в отношении кого)
     debtor_gent = raw.get("debtor_fio_gen") or inflect_fio(debtor_fio, "gent") or debtor_fio
 
     short_mgr = format_short_fio(mgr_fio)
     today_str = datetime.now().strftime("%d.%m.%Y")
 
-    # Род управляющего: раньше в шаблоне было жёстко «являющаяся», из-за чего
-    # документ мужчины-управляющего был грамматически неверным.
-    is_female = _is_female_fio(mgr_fio)
+    # Род управляющего: приоритет — явный выбор в настройках, иначе по отчеству.
+    if mgr_gender_cfg in ("female", "male"):
+        is_female = (mgr_gender_cfg == "female")
+    else:
+        is_female = _is_female_fio(mgr_fio)
     membership = (
         f"являющаяся членом {mgr_sro}" if is_female else f"являющийся членом {mgr_sro}"
     ) if mgr_sro else ("являющаяся членом СРО" if is_female else "являющийся членом СРО")

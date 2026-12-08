@@ -211,6 +211,43 @@ def extract_text_from_file(file_path: str) -> str:
     else:
         raise ValueError(f"Неподдерживаемый формат файла: {ext}")
 
+def _is_pre_procedure_ruling(norm_text: str, single_norm: str) -> bool:
+    """Определяет, является ли судебный акт определением до введения процедуры
+    (например, определением о принятии заявления к производству / назначении заседания),
+    а не решением о признании банкротом или определением о введении процедуры.
+    """
+    header_raw = norm_text[:1500]
+    header_single = single_norm[:1500]
+
+    # Явные признаки решения суда (заголовок РЕШЕНИЕ или резолютивная часть РЕШИЛ)
+    has_decision_title = bool(re.search(r'(?<!\w)Р\s*Е\s*Ш\s*Е\s*Н\s*И\s*Е(?!\w)', header_raw))
+    has_reshil = bool(re.search(r'(?<!\w)Р\s*Е\s*Ш\s*И\s*Л\s*:', norm_text))
+    if has_decision_title or has_reshil:
+        return False
+
+    # Явный признак определения в шапке или резолютивной части
+    has_ruling_title = bool(re.search(r'(?<!\w)О\s*П\s*Р\s*Е\s*Д\s*Е\s*Л\s*Е\s*Н\s*И\s*Е(?!\w)', header_raw))
+    m_opredelil = re.search(r'(?<!\w)О\s*П\s*Р\s*Е\s*Д\s*Е\s*Л\s*И\s*Л\s*:?', norm_text)
+    if not has_ruling_title and not m_opredelil:
+        return False
+
+    # Проверяем, не вводит ли это определение процедуру (например, реструктуризацию долгов).
+    # Ищем именно в резолютивной части (после «ОПРЕДЕЛИЛ:»), чтобы не путать с фразами
+    # «должник просит признать его банкротом и ввести процедуру...» в описательной части.
+    check_zone = ' '.join(norm_text[m_opredelil.end():].split()) if m_opredelil else header_single
+    introduces_procedure = bool(re.search(
+        r'признать\s+[^\.]{0,160}(?:несостоятельн\w*\s*\(?банкрот\w*\)?|банкротом)'
+        r'|ввести\s+(?:в\s+отношении\s+[^\.]{0,160})?(?:процедур\w*\s+)?(?:реализаци\w*\s+имущества|реструктуризаци\w*\s+долгов)'
+        r'|утвердить\s+финансовым\s+управляющим',
+        check_zone,
+        re.IGNORECASE,
+    ))
+    if introduces_procedure:
+        return False
+
+    return True
+
+
 def parse_court_decision(file_path: str, manager_fio: str = "") -> Dict[str, Any]:
     """Разбирает текст судебного акта (или файл) и возвращает поля карточки.
 
@@ -283,24 +320,41 @@ def parse_court_decision(file_path: str, manager_fio: str = "") -> Dict[str, Any
     if m_case:
         res["case_number"] = m_case.group(1).replace('–', '-').replace('—', '-')
 
-    # 3. Decision Date (prioritize top header zone)
+    # 3. Header Date & Document Type (Решение vs Определение до введения процедуры)
     header_chunk = single_norm[:800]
     m_date = re.search(r'(\d{1,2}\s+[а-яА-ЯёЁ]+\s+\d{4}\s*(?:года|г\.?)|(?<!\d)\d{2}\.\d{2}\.\d{4})', header_chunk)
     if not m_date:
         m_date = re.search(r'(\d{1,2}\s+[а-яА-ЯёЁ]+\s+\d{4}\s*(?:года|г\.?))', single_norm)
     if not m_date:
         m_date = re.search(r'(\d{2}\.\d{2}\.\d{4})', single_norm)
-    if m_date:
-        res["decision_date"] = parse_russian_date(m_date.group(1))
+    header_date = parse_russian_date(m_date.group(1)) if m_date else ""
+
+    is_pre_procedure = _is_pre_procedure_ruling(norm, single_norm)
+
+    if is_pre_procedure:
+        # Определение о принятии заявления (до введения процедуры):
+        # дата решения суда остаётся пустой, заполняется только дата принятия заявления.
+        res["decision_date"] = ""
+        res["petition_date"] = header_date
+    else:
+        res["decision_date"] = header_date
 
     # 3.1. Petition / Application Date (Дата принятия заявления к производству)
-    m_pet = re.search(r'(?:заявление\s*(?:должника|конкурсного\s*кредитора)?\s*(?:принято|поступило|зарегистрировано)|принять\s*заявление|определением\s*от)\s*(\d{2}\.\d{2}\.\d{4}|\d{1,2}\s+[а-яА-ЯёЁ]+\s+\d{4})', single_norm, re.IGNORECASE)
-    if m_pet:
-        res["petition_date"] = parse_russian_date(m_pet.group(1))
-    else:
-        m_pet2 = re.search(r'заявлени[ея][^\.\n]*?от\s*(\d{2}\.\d{2}\.\d{4})', single_norm, re.IGNORECASE)
-        if m_pet2:
-            res["petition_date"] = m_pet2.group(1)
+    if not res["petition_date"]:
+        m_pet = re.search(
+            r'(?:заявление\s*(?:должника|конкурсного\s*кредитора)?\s*(?:принято|поступило|зарегистрировано)'
+            r'|принять\s*заявление'
+            r'|определением\s*(?:арбитражного\s+)?(?:суда\s+)?от)\s*'
+            r'(\d{2}\.\d{2}\.\d{4}|\d{1,2}\s+[а-яА-ЯёЁ]+\s+\d{4})',
+            single_norm,
+            re.IGNORECASE,
+        )
+        if m_pet:
+            res["petition_date"] = parse_russian_date(m_pet.group(1))
+        else:
+            m_pet2 = re.search(r'заявлени[ея][^\.\n]*?от\s*(\d{2}\.\d{2}\.\d{4})', single_norm, re.IGNORECASE)
+            if m_pet2:
+                res["petition_date"] = m_pet2.group(1)
 
     # 4. Debtor Info
     debtor_fio = ""

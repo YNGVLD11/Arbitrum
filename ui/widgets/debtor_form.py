@@ -43,8 +43,9 @@ from core.bki_parser import find_creditor_in_db, load_creditors_db, parse_bki_pd
 from core.court_parser import inflect_fio, parse_court_decision
 from core.database import DatabaseManager
 from core.logging_setup import get_logger
+from core.marriage_parser import parse_marriage_cert_image
 from core.passport_parser import parse_passport_image
-from core.paths import rename_debtor_dir_if_exists
+from core.paths import rename_debtor_dir_if_exists, save_attached_file
 from ui.widgets.common import CompleterPopupFilter, HintLineEdit
 from ui.worker import run_with_progress
 
@@ -133,8 +134,11 @@ class CreditorRowWidget(QFrame):
         comp.setFilterMode(Qt.MatchContains)
         comp.activated.connect(self._on_completer_selected)
         self.edit_name.setCompleter(comp)
+        popup = comp.popup()
+        popup.setObjectName("completerPopup")
+        popup.setAttribute(Qt.WA_StyledBackground, True)
         self._comp_filter = CompleterPopupFilter(self.edit_name, self)
-        comp.popup().installEventFilter(self._comp_filter)
+        popup.installEventFilter(self._comp_filter)
 
     def _on_completer_selected(self, text: str):
         matched = find_creditor_in_db(name=text)
@@ -342,6 +346,13 @@ class DebtorFormWidget(QWidget):
         # Блок 4: Семейное положение и супруг
         # -----------------------------------------------------------------
         sec_sp, sp_lay = self._make_section("Семейное положение и супруг")
+        btn_scan_marriage = QPushButton("Распознать св-во о браке (Фото / PDF)")
+        btn_scan_marriage.setObjectName("secondaryButton")
+        btn_scan_marriage.setFixedHeight(30)
+        btn_scan_marriage.setCursor(Qt.PointingHandCursor)
+        btn_scan_marriage.clicked.connect(self._on_recognize_marriage_cert)
+        sp_lay.itemAt(0).layout().addWidget(btn_scan_marriage)
+
         sp_status_row = QHBoxLayout()
         sp_status_row.setSpacing(14)
         self.sp_group = QButtonGroup(self)
@@ -368,7 +379,7 @@ class DebtorFormWidget(QWidget):
         self.edit_sp_marriage_date = HintLineEdit("ДД.ММ.ГГГГ")
         self.edit_sp_marriage_date.setInputMask("99.99.9999")
         self.edit_sp_inn = HintLineEdit("ИНН супруга")
-        self.edit_sp_snils = HintLineEdit("СНИЛС супруга")
+        self.edit_sp_snils = HintLineEdit("СНИЛС супруга (необязательно)")
         self.edit_sp_snils.setInputMask("999-999-999 99")
         self.edit_sp_address = HintLineEdit("Адрес супруга (если пусто – совпадает с должником)")
 
@@ -378,7 +389,7 @@ class DebtorFormWidget(QWidget):
         grid_sp.addWidget(self._labeled("ФИО (творительный):", self.edit_sp_fio_instr), 1, 1)
         grid_sp.addWidget(self._labeled("Дата брака / развода:", self.edit_sp_marriage_date), 1, 2)
         grid_sp.addWidget(self._labeled("ИНН:", self.edit_sp_inn), 2, 0)
-        grid_sp.addWidget(self._labeled("СНИЛС:", self.edit_sp_snils), 2, 1)
+        grid_sp.addWidget(self._labeled("СНИЛС (необязательно):", self.edit_sp_snils), 2, 1)
         grid_sp.addWidget(self._labeled("Адрес:", self.edit_sp_address), 3, 0, 1, 3)
 
         sp_lay.addWidget(self.spouse_fields_box)
@@ -680,6 +691,14 @@ class DebtorFormWidget(QWidget):
         if updated:
             self.debtor_saved.emit(self._debtor_id, updated)
 
+    def _save_attachment(self, source, default_name: str) -> None:
+        """Копирует прикреплённый файл (или байты из буфера) в подпапку «Прикрепленные файлы»."""
+        base_dir = self.settings.resolve_output_dir() if self.settings else ""
+        fio = self.edit_fio.text().strip()
+        case_no = self.edit_case_number.text().strip()
+        if base_dir and fio:
+            save_attached_file(base_dir, fio, case_no, source, default_name=default_name)
+
     # -----------------------------------------------------------------
     # Кредиторы и БКИ
     # -----------------------------------------------------------------
@@ -785,6 +804,7 @@ class DebtorFormWidget(QWidget):
 
         if added:
             self.save_now()
+        self._save_attachment(path, "Кредитный отчет БКИ.pdf")
         QMessageBox.information(
             self,
             "Импорт из БКИ завершён",
@@ -805,10 +825,11 @@ class DebtorFormWidget(QWidget):
         if not path:
             return
         holder: Dict[str, Any] = {}
+        mgr_fio = (getattr(self.settings, "manager_fio", "") or "").strip() if self.settings else ""
         self._court_worker = run_with_progress(
             self,
             "Анализ судебного акта...",
-            lambda _emit, _cancel: parse_court_decision(path),
+            lambda _emit, _cancel: parse_court_decision(path, manager_fio=mgr_fio),
             lambda res: holder.__setitem__("parsed", res),
             lambda err: holder.__setitem__("err", err),
             show_cancel=False,
@@ -848,6 +869,7 @@ class DebtorFormWidget(QWidget):
             self._loading = False
 
         self.save_now()
+        self._save_attachment(path, "Судебный акт.pdf")
         QMessageBox.information(self, "Готово", "Реквизиты из судебного акта обновлены и сохранены.")
 
     def _on_shortcut_paste(self):
@@ -931,9 +953,130 @@ class DebtorFormWidget(QWidget):
         if filled:
             self._auto_inflect_debtor()
             self.save_now()
+            self._save_attachment(source, "Паспорт (из буфера).png")
             QMessageBox.information(self, "Паспорт распознан", f"Заполнено полей: {filled}. Проверьте данные.")
         else:
             QMessageBox.warning(
                 self, "Ничего не распознано",
                 "Не удалось извлечь паспортные данные. Попробуйте более чёткое изображение."
+            )
+
+    def _on_recognize_marriage_cert(self):
+        cb = QApplication.clipboard()
+        img = cb.image()
+        if not img.isNull():
+            reply = QMessageBox.question(
+                self,
+                "Изображение в буфере обмена",
+                "В буфере обмена найдено изображение. Распознать свидетельство о браке из буфера?\n"
+                "(Нажмите «Нет», чтобы выбрать файл с диска.)",
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            )
+            if reply == QMessageBox.Cancel:
+                return
+            if reply == QMessageBox.Yes:
+                buf = QBuffer()
+                buf.open(QIODevice.WriteOnly)
+                img.save(buf, "PNG")
+                self._run_marriage_cert_ocr(bytes(buf.data()))
+                return
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Выберите свидетельство о заключении / расторжении брака",
+            "",
+            "Изображения и PDF (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.pdf)",
+        )
+        if path:
+            self._run_marriage_cert_ocr(path)
+
+    def _run_marriage_cert_ocr(self, source):
+        debtor_fio = self.edit_fio.text().strip()
+        holder: Dict[str, Any] = {}
+        self._marriage_worker = run_with_progress(
+            self,
+            "Распознавание свидетельства о браке (OCR)...",
+            lambda _emit, _cancel: parse_marriage_cert_image(source, debtor_fio=debtor_fio),
+            lambda res: holder.__setitem__("res", res),
+            lambda err: holder.__setitem__("err", err),
+            show_cancel=False,
+        )
+
+        if "err" in holder:
+            QMessageBox.warning(
+                self, "Ошибка OCR",
+                f"Не удалось распознать свидетельство о браке:\n{holder['err']}"
+            )
+            return
+
+        res = holder.get("res") or {}
+        husband = res.get("_husband") or {}
+        wife = res.get("_wife") or {}
+        matched_role = res.get("_matched_debtor_role") or ""
+
+        # Если ФИО должника ещё не заполнено или не совпало ни с кем, уточняем у пользователя
+        if not matched_role and husband.get("fio") and wife.get("fio"):
+            box = QMessageBox(self)
+            box.setWindowTitle("Выбор супруга")
+            box.setIcon(QMessageBox.Question)
+            box.setText(
+                "Не удалось автоматически сопоставить ФИО должника со свидетельством.\n"
+                "Выберите, кого из супругов подставить в блок «СП и супруг»:"
+            )
+            btn_h = box.addButton(f"Муж: {husband['fio']}", QMessageBox.ActionRole)
+            btn_w = box.addButton(f"Жена: {wife['fio']}", QMessageBox.ActionRole)
+            btn_cancel = box.addButton("Отмена", QMessageBox.RejectRole)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == btn_cancel:
+                return
+            chosen = husband if clicked == btn_h else wife
+            fio = (chosen.get("fio") or "").strip()
+            res["spouse_fio"] = fio
+            res["spouse_fio_gen"] = (inflect_fio(fio, "gent") or fio) if fio else ""
+            res["spouse_fio_instr"] = (inflect_fio(fio, "ablt") or fio) if fio else ""
+            res["spouse_birth_date"] = chosen.get("birth_date", "")
+            res["spouse_birth_place"] = chosen.get("birth_place", "")
+
+        filled = 0
+        self._loading = True
+        try:
+            sp_status = res.get("spouse_status") or "married"
+            if sp_status == "divorced":
+                self.rb_divorced.setChecked(True)
+            else:
+                self.rb_married.setChecked(True)
+            self._toggle_spouse_fields()
+
+            mapping = [
+                ("spouse_fio", self.edit_sp_fio),
+                ("spouse_fio_gen", self.edit_sp_fio_gen),
+                ("spouse_fio_instr", self.edit_sp_fio_instr),
+                ("spouse_birth_date", self.edit_sp_birth_date),
+                ("marriage_date", self.edit_sp_marriage_date),
+            ]
+            for key, widget in mapping:
+                val = (res.get(key) or "").strip()
+                if val:
+                    widget.setText(val)
+                    filled += 1
+
+            sp_birth_place = (res.get("spouse_birth_place") or "").strip()
+            if sp_birth_place:
+                self._raw_extra["spouse_birth_place"] = sp_birth_place
+        finally:
+            self._loading = False
+
+        if filled:
+            self._auto_inflect_spouse()
+            self.save_now()
+            self._save_attachment(source, "Свидетельство о браке (из буфера).png")
+            QMessageBox.information(
+                self, "Свидетельство распознано",
+                f"Заполнено полей супруга: {filled}. Проверьте данные."
+            )
+        else:
+            QMessageBox.warning(
+                self, "Ничего не распознано",
+                "Не удалось извлечь данные из свидетельства. Попробуйте более чёткое изображение."
             )

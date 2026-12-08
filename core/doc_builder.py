@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.inquiry_generator import TEMPLATES_CONFIG, generate_single_inquiry, detect_region_info, _region_by_id
 from core.logging_setup import get_logger
-from core.paths import build_doc_filename, get_debtor_dir, unique_filepath
+from core.paths import build_consent_filename, build_doc_filename, get_debtor_dir, unique_filepath
 from core.publications_generator import (
     generate_consent_doc,
     generate_efrsb_doc,
@@ -96,7 +96,8 @@ def build_documents_batch(
 
     # Подставляем реквизиты АУ из настроек
     for attr in (
-        "manager_fio", "manager_phone", "manager_email",
+        "manager_fio", "manager_fio_gen", "manager_gender",
+        "manager_phone", "manager_email",
         "manager_inn", "manager_snils", "manager_corr_address",
         "manager_sro", "manager_sro_requisites",
     ):
@@ -172,7 +173,12 @@ def build_documents_batch(
                 sub = task["subfolder"]
                 target_dir = get_debtor_dir(output_base_dir, debtor_fio, case_number, subfolder=sub, create=True)
                 if tid == "pub_consent":
-                    fname = build_doc_filename("Согласие АУ", debtor_fio, ".docx", date_str=today_str)
+                    fname = build_consent_filename(
+                        manager_fio_gen=getattr(manager_settings, "manager_fio_gen", "") or "",
+                        debtor_fio=debtor_fio,
+                        ext=".docx",
+                        manager_fio_fallback=getattr(manager_settings, "manager_fio", "") or "",
+                    )
                     out_path = unique_filepath(target_dir, fname)
                     generate_consent_doc(pub_debtor, manager_settings, out_path)
                     completed_checklist["consent"] = True

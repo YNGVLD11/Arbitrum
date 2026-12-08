@@ -717,7 +717,13 @@ class KartotekaPanel(QWidget):
         case_number = (self.selected_debtor.get("case_number") or "").strip()
 
         target_dir = get_debtor_dir(base_out, debtor_fio, case_number, create=True)
-        filename = build_doc_filename("Согласие АУ", debtor_fio, ".docx")
+        from core.paths import build_consent_filename
+        filename = build_consent_filename(
+            manager_fio_gen=getattr(self.settings, "manager_fio_gen", "") or "",
+            debtor_fio=debtor_fio,
+            ext=".docx",
+            manager_fio_fallback=getattr(self.settings, "manager_fio", "") or "",
+        )
         out_path = os.path.join(target_dir, filename)
         pdf_path = os.path.splitext(out_path)[0] + ".pdf"
 

@@ -1,8 +1,15 @@
-"""Парсер кредитных отчётов (НБКИ / ОКБ) и работа со справочником кредиторов.
+"""Парсер кредитных отчётов (ОКБ «Кредистория» / НБКИ) и работа со справочником кредиторов.
 
-Извлекает список уникальных кредиторов (банков, МФО, ПКО) из PDF-файла
-кредитного отчёта и обогащает их реквизитами (ИНН, ОГРН, почтовый адрес)
-из локального справочника ``assets/creditors_db.json``.
+Для отчётов ОКБ («Кредистория») разбирает строго сводную таблицу раздела
+«ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ»:
+  * пропускает оглавление и раздел «ЗАКРЫТЫЕ КРЕДИТНЫЕ ДОГОВОРЫ»;
+  * отбирает только договоры с ненулевой «Общей задолженностью» (> 0);
+  * объединяет (дедуплицирует) повторяющиеся организации;
+  * обогащает ИНН, ОГРН и адресом из справочника ``assets/creditors_db.json``,
+    а для отсутствующих в справочнике организаций дополнительно извлекает
+    ИНН и ОГРН из карточек «Сведения об источнике» в активном разделе отчёта.
+
+Для прочих отчётов (НБКИ, сканы) сохраняется универсальный парсер.
 """
 
 from __future__ import annotations
@@ -10,7 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pypdf
 
@@ -70,7 +77,7 @@ def save_creditors_db(items: List[Dict[str, Any]]) -> None:
 def _norm_org_name(name: str) -> str:
     """Нормализует название организации для дедупликации и поиска."""
     s = (name or "").lower().replace("ё", "е")
-    s = re.sub(r'[«»"\'().,]', " ", s)
+    s = re.sub(r'[«»"\'().,\-–—]', " ", s)
     s = re.sub(
         r"\b(пао|оао|зао|ао|ооо|нао|кб|акб|скб|мфк|мкк|пко|банк|россии|россия)\b",
         " ",
@@ -130,47 +137,351 @@ def find_creditor_in_db(
     return None
 
 
-def _extract_text_from_pdf(pdf_path: str) -> str:
-    """Извлекает текст из PDF через pypdf с фолбэком на OCR (rapidocr-onnxruntime)."""
-    text_parts: List[str] = []
+# --------------------------------------------------------------------------- #
+# Разбор сводной таблицы ОКБ («Кредистория»): «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ»
+# --------------------------------------------------------------------------- #
+
+_OKB_ACTIVE_HEADING_RE = re.compile(
+    r"ДЕЙСТВУЮЩИЕ\s+КРЕДИТНЫЕ\s+ДОГОВОРЫ",
+    re.IGNORECASE,
+)
+_OKB_CLOSED_HEADING_RE = re.compile(
+    r"ЗАКРЫТЫЕ\s+КРЕДИТНЫЕ\s+ДОГОВОРЫ",
+    re.IGNORECASE,
+)
+_OKB_TABLE_HEADER_RE = re.compile(
+    r"Источник\s+данных.{0,60}?Общая\s+задолженность",
+    re.IGNORECASE | re.DOTALL,
+)
+_OKB_SUMMARY_STOP_RE = re.compile(
+    r"Внимательно\s+проверьте\s+кредитора|"
+    r"Если\s+не\s+хватает\s+ещ[её]\s+немного|"
+    r"ЗАКРЫТЫЕ\s+КРЕДИТНЫЕ\s+ДОГОВОРЫ|"
+    r"Сведения\s+об\s+источнике",
+    re.IGNORECASE,
+)
+_OKB_DETAIL_HEADER_RE = re.compile(r"^\s*(\d{1,3})\.\s+(.+?)\s+[-–—]\s+")
+_OKB_PAGE_RUNNING_RE = re.compile(
+    r"^(?:Сформирован\s+\d|№\s*Источник\s+данных|"
+    r"Сумма\s+и\s+валюта|обязательства\s+Общая|Просроченная|"
+    r"задолженность\s+Статус|Статус\s+платежа)",
+    re.IGNORECASE,
+)
+_OKB_CONTRACT_LINE_RE = re.compile(
+    r"^(?:Договор|Кредит|За[еёй]м|Микроза|Поручительство|"
+    r"Независимая\s+гарантия|Иной|Лизинг|Овердрафт|Ипотек|Кредитная\s+карта|"
+    r"Торговое\s+финансирование|Банковская\s+гарантия)",
+    re.IGNORECASE,
+)
+# Суммы в сводной таблице: «79 166,9 р.», «0 р.», «1 000 USD», либо прочерк «-» / «—»
+_OKB_MONEY_TOKEN_RE = re.compile(
+    r"(?<!\d)(\d{1,3}(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+    r"\s*(?:р\.|руб\.?|₽|USD|EUR|€|\$)",
+    re.IGNORECASE,
+)
+_OKB_INN_RE = re.compile(r"ИНН[\s:№¹²³⁴⁵⁶⁷⁸⁹⁰*]*(\d{10,12})", re.IGNORECASE)
+_OKB_OGRN_RE = re.compile(r"ОГРН(?:ИП)?[\s:№¹²³⁴⁵⁶⁷⁸⁹⁰*]*(\d{13,15})", re.IGNORECASE)
+
+
+def _parse_ru_amount(num_str: str) -> float:
+    cleaned = num_str.replace("\u00a0", "").replace(" ", "").replace(",", ".")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
+
+
+def _extract_okb_row_debt(row_lines: List[str]) -> Optional[float]:
+    """Извлекает значение колонки «Общая задолженность» (2-я денежная колонка) из строки таблицы.
+
+    Возвращает ``float`` (включая ``0.0``), либо ``None``, если в строке не удалось
+    распознать денежные колонки.
+    """
+    joined = " ".join(row_lines).replace("\u00a0", " ")
+
+    # Ищем строку(и) с денежными суммами
+    amounts = [_parse_ru_amount(m.group(1)) for m in _OKB_MONEY_TOKEN_RE.finditer(joined)]
+    if len(amounts) >= 2:
+        # В таблице ОКБ порядок колонок фиксирован:
+        # [0] Сумма и валюта обязательства | [1] Общая задолженность | [2] Просроченная задолженность
+        return amounts[1]
+
+    # Случай, когда 1-я колонка (Сумма обязательства) — прочерк «-» или «—»,
+    # например: «- 15 000 р. 0 р.» -> первая найденная сумма — Общая задолженность
+    if len(amounts) == 1:
+        if re.search(r"(?:^|\s)[-–—]\s+\d", joined):
+            return amounts[0]
+        # «89 396 р. - -» -> задолженность отсутствует
+        if re.search(r"(?:р\.|руб\.?|₽)\s+[-–—]", joined, re.IGNORECASE):
+            return 0.0
+    return None
+
+
+def _parse_okb_summary_rows(table_lines: List[str]) -> List[Dict[str, Any]]:
+    """Разбирает строки сводной таблицы «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ».
+
+    Возвращает список ``{"row_num": int, "name": str, "total_debt": Optional[float]}``.
+    """
+    rows: List[Tuple[int, List[str]]] = []
+    expected_num = 1
+
+    for raw_line in table_lines:
+        line = raw_line.replace("\u00a0", " ").strip()
+        if not line:
+            continue
+        if _OKB_PAGE_RUNNING_RE.match(line):
+            continue
+
+        m_start = re.match(r"^(\d{1,3})\s+(.+)$", line)
+        if m_start:
+            num = int(m_start.group(1))
+            rest = m_start.group(2).strip()
+            # Новая строка таблицы начинается со следующего порядкового номера
+            # и НЕ начинается с валюты/даты (защита от переноса суммы «89 396 р.»)
+            if (
+                expected_num <= num <= expected_num + 2
+                and not re.match(r"^(?:\d{3}\s*(?:р\.|руб|₽)|р\.|руб|₽)", rest, re.IGNORECASE)
+                and re.search(r"[А-ЯЁA-Za-zа-яё]", rest)
+            ):
+                rows.append((num, [rest]))
+                expected_num = num + 1
+                continue
+
+        if rows:
+            rows[-1][1].append(line)
+
+    parsed: List[Dict[str, Any]] = []
+    for row_num, chunk in rows:
+        # Имя кредитора — 1-я строка (и возможно перенос на 2-ю, до строки вида договора / сумм)
+        name_parts = [chunk[0]]
+        for extra in chunk[1:]:
+            if _OKB_CONTRACT_LINE_RE.match(extra):
+                break
+            if _OKB_MONEY_TOKEN_RE.search(extra):
+                break
+            if re.search(r"просрочк|без\s+просрочек|\d{2}\.\d{2}\.\d{4}", extra, re.IGNORECASE):
+                break
+            # Если строка похожа на продолжение вида договора («заем»), останавливаемся
+            if extra.lower() in ("заем", "заём", "кредит", "карта", "ипотека"):
+                break
+            # Продолжение длинного названия организации обычно содержит заглавные буквы/кавычки
+            if re.search(r"[А-ЯЁA-Z«\"]", extra) and len(name_parts) < 3:
+                name_parts.append(extra)
+            else:
+                break
+
+        org_name = re.sub(r"\s+", " ", " ".join(name_parts)).strip(" ,.;:-")
+        total_debt = _extract_okb_row_debt(chunk)
+        if org_name:
+            parsed.append({
+                "row_num": row_num,
+                "name": org_name,
+                "total_debt": total_debt,
+            })
+    return parsed
+
+
+def _parse_okb_active_report(
+    pages_text: List[str],
+    db: List[Dict[str, Any]],
+) -> Optional[List[Dict[str, str]]]:
+    """Разбирает отчёт ОКБ («Кредистория») по таблице «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ».
+
+    Возвращает:
+      * ``None``, если PDF не является отчётом ОКБ с таблицей действующих договоров;
+      * ``list[dict]`` (в том числе ``[]``), если раздел ОКБ найден.
+    """
+    # 1. Ищем страницу с реальным разделом (а не оглавлением)
+    summary_start_page = -1
+    for i, text in enumerate(pages_text):
+        if _OKB_ACTIVE_HEADING_RE.search(text) and _OKB_TABLE_HEADER_RE.search(text):
+            summary_start_page = i
+            break
+
+    if summary_start_page < 0:
+        return None
+
+    # 2. Собираем строки сводной таблицы (с поддержкой многостраничной таблицы)
+    table_lines: List[str] = []
+    summary_end_page = summary_start_page
+    in_table = False
+
+    for page_idx in range(summary_start_page, len(pages_text)):
+        page_text = pages_text[page_idx]
+        if page_idx > summary_start_page and _OKB_CLOSED_HEADING_RE.search(page_text):
+            break
+
+        stopped = False
+        for line in page_text.splitlines():
+            stripped = line.strip()
+            if not in_table:
+                if re.search(r"Статус\s+платежа", stripped, re.IGNORECASE):
+                    in_table = True
+                continue
+
+            if _OKB_SUMMARY_STOP_RE.search(stripped) or _OKB_DETAIL_HEADER_RE.match(stripped):
+                stopped = True
+                break
+            table_lines.append(stripped)
+
+        summary_end_page = page_idx
+        if stopped:
+            break
+
+    rows = _parse_okb_summary_rows(table_lines)
+    if not rows:
+        return []
+
+    # 3. Фильтруем по ненулевой «Общей задолженности» и собираем номера строк для дообогащения
+    active_rows = [
+        r for r in rows
+        if r["total_debt"] is None or r["total_debt"] > 0.0
+    ]
+    if not active_rows:
+        return []
+
+    # Предварительно определяем, каких организаций нет в creditors_db.json (нужны ИНН/ОГРН из карточек)
+    need_details_by_row: Dict[int, str] = {}
+    for r in active_rows:
+        matched = find_creditor_in_db(r["name"], db=db)
+        if not matched or not matched.get("inn") or not matched.get("ogrn"):
+            need_details_by_row[r["row_num"]] = _norm_org_name(r["name"])
+
+    # 4. Дообогащаем ИНН и ОГРН из детальных карточек «Сведения об источнике» в активном разделе
+    extracted_reqs: Dict[str, Tuple[str, str]] = {}  # norm_name -> (inn, ogrn)
+    if need_details_by_row:
+        needed_norms = set(need_details_by_row.values())
+        for page_idx in range(summary_end_page, len(pages_text)):
+            if len(extracted_reqs) >= len(needed_norms):
+                break
+            p_text = pages_text[page_idx]
+            if page_idx > summary_start_page and _OKB_CLOSED_HEADING_RE.search(p_text):
+                # Дошли до закрытых кредитов — дальше не смотрим
+                if not re.search(r"Действующие\s+кредитные\s+договоры", p_text[:250], re.IGNORECASE):
+                    break
+
+            for m_hdr in re.finditer(r"(?m)^\s*(\d{1,3})\.\s+(.+?)\s+[-–—]\s+", p_text):
+                rnum = int(m_hdr.group(1))
+                norm_key = need_details_by_row.get(rnum)
+                if not norm_key or norm_key in extracted_reqs:
+                    continue
+                snippet = p_text[m_hdr.start():m_hdr.start() + 1400]
+                inn_m = _OKB_INN_RE.search(snippet)
+                ogrn_m = _OKB_OGRN_RE.search(snippet)
+                inn_val = inn_m.group(1) if inn_m else ""
+                ogrn_val = ogrn_m.group(1) if ogrn_m else ""
+                if inn_val or ogrn_val:
+                    extracted_reqs[norm_key] = (inn_val, ogrn_val)
+
+    # 5. Дедупликация и финальная сборка (в порядке появления в таблице)
+    result_map: Dict[str, Dict[str, str]] = {}
+    for r in active_rows:
+        raw_name = r["name"]
+        if _is_bki_or_noise(raw_name):
+            continue
+        norm_key = _norm_org_name(raw_name)
+        ext_inn, ext_ogrn = extracted_reqs.get(norm_key, ("", ""))
+
+        matched = find_creditor_in_db(raw_name, inn=ext_inn, ogrn=ext_ogrn, db=db)
+        if matched:
+            final_name = matched.get("name") or raw_name
+            final_inn = matched.get("inn") or ext_inn
+            final_ogrn = matched.get("ogrn") or ext_ogrn
+            final_addr = matched.get("address") or ""
+        else:
+            final_name = raw_name
+            final_inn = ext_inn
+            final_ogrn = ext_ogrn
+            final_addr = ""
+
+        dedup_key = re.sub(r"\D", "", final_inn) or norm_key
+        if not dedup_key:
+            continue
+        if dedup_key not in result_map:
+            result_map[dedup_key] = {
+                "name": final_name,
+                "inn": final_inn,
+                "ogrn": final_ogrn,
+                "address": final_addr,
+            }
+        else:
+            existing = result_map[dedup_key]
+            if not existing["inn"] and final_inn:
+                existing["inn"] = final_inn
+            if not existing["ogrn"] and final_ogrn:
+                existing["ogrn"] = final_ogrn
+            if not existing["address"] and final_addr:
+                existing["address"] = final_addr
+
+    return list(result_map.values())
+
+
+# --------------------------------------------------------------------------- #
+# Извлечение текста PDF и универсальный фолбэк (НБКИ / сканы)
+# --------------------------------------------------------------------------- #
+
+
+def _extract_pages_from_pdf(pdf_path: str) -> List[str]:
+    """Извлекает текст постранично из PDF через pypdf с фолбэком на OCR.
+
+    Для отчётов ОКБ («Кредистория») прекращает чтение, как только после
+    раздела «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ» начинается «ЗАКРЫТЫЕ КРЕДИТНЫЕ
+    ДОГОВОРЫ» — это ускоряет разбор объёмных 150-страничных отчётов в разы.
+    """
+    pages: List[str] = []
+    okb_active_seen = False
     try:
         reader = pypdf.PdfReader(pdf_path)
         for page in reader.pages:
             txt = page.extract_text() or ""
-            if txt.strip():
-                text_parts.append(txt)
+            if okb_active_seen and _OKB_CLOSED_HEADING_RE.search(txt):
+                if not re.search(r"Действующие\s+кредитные\s+договоры", txt[:250], re.IGNORECASE):
+                    break
+            pages.append(txt)
+            if not okb_active_seen and _OKB_ACTIVE_HEADING_RE.search(txt) and _OKB_TABLE_HEADER_RE.search(txt):
+                okb_active_seen = True
     except Exception:
         logger.warning("Ошибка чтения PDF через pypdf: %s", pdf_path, exc_info=True)
 
-    full_text = "\n".join(text_parts).strip()
-    if len(full_text) >= 120:
-        return full_text
+    total_chars = sum(len(p.strip()) for p in pages)
+    if total_chars >= 120:
+        return pages
 
-    # Фолбэк на OCR, если PDF – скан
+    # Фолбэк на OCR, если PDF — скан
     try:
         import pypdfium2 as pdfium  # type: ignore
-        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+        from core.passport_parser import _get_ocr_engine, _iter_result_items
 
-        ocr = RapidOCR()
+        ocr = _get_ocr_engine()
+        if ocr is None:
+            return pages
         doc = pdfium.PdfDocument(pdf_path)
-        ocr_parts: List[str] = []
+        ocr_pages: List[str] = []
         max_pages = min(len(doc), 30)
-        for i in range(max_pages):
-            page = doc[i]
-            bitmap = page.render(scale=2.0)
-            pil_img = bitmap.to_pil()
-            result, _ = ocr(pil_img)
-            if result:
-                ocr_parts.append("\n".join(line[1] for line in result if len(line) > 1))
-        if ocr_parts:
-            return "\n".join(ocr_parts)
+        try:
+            for i in range(max_pages):
+                page = doc[i]
+                try:
+                    bitmap = page.render(scale=2.0)
+                    pil_img = bitmap.to_pil()
+                finally:
+                    page.close()
+                result = ocr(pil_img)
+                if isinstance(result, tuple):
+                    result = result[0] if result else None
+                items = _iter_result_items(result)
+                ocr_pages.append("\n".join(txt for _b, txt, _s in items if txt))
+        finally:
+            doc.close()
+        if any(p.strip() for p in ocr_pages):
+            return ocr_pages
     except Exception:
         logger.info("OCR-фолбэк для БКИ недоступен или не дал результата", exc_info=True)
 
-    return full_text
+    return pages
 
 
-# Паттерн для поиска юридических лиц (банков, МФО, ПКО) в тексте отчётов НБКИ и ОКБ
+# Паттерн для поиска юридических лиц (банков, МФО, ПКО) в тексте отчётов НБКИ и прочих БКИ
 _ORG_REGEX = re.compile(
     r"(?:"
     r"(?:ПАО|АО|ООО|ОАО|ЗАО|НАО|КБ|АКБ|СКБ)\s+"
@@ -182,7 +493,7 @@ _ORG_REGEX = re.compile(
     re.MULTILINE,
 )
 
-# Слова-признаки, что найденное юрлицо относится к кредиторам (а не к самому БКИ)
+# Слова-признаки, что найденное юрлицо относится к самому БКИ (исключаем)
 _BKI_STOPWORDS = (
     "нбки", "национальное бюро кредитных историй",
     "окб", "объединенное кредитное бюро", "объединённое кредитное бюро",
@@ -214,20 +525,23 @@ def _looks_like_creditor(name: str) -> bool:
     return any(kw in low for kw in _CREDITOR_KEYWORDS)
 
 
-def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
-    """Извлекает список уникальных кредиторов из PDF кредитного отчёта (НБКИ / ОКБ).
-
-    Возвращает список словарей:
-    ``[{"name": str, "inn": str, "ogrn": str, "address": str}, ...]``
-    """
-    if not pdf_path or not os.path.isfile(pdf_path):
-        raise FileNotFoundError(f"Файл отчёта не найден: {pdf_path}")
-
-    text = _extract_text_from_pdf(pdf_path)
-    if not text.strip():
+def parse_bki_pages(pages_text: List[str], db: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, str]]:
+    """Извлекает список уникальных кредиторов из постраничного текста отчёта БКИ."""
+    if not pages_text:
         return []
 
-    db = load_creditors_db()
+    creditors_db = db if db is not None else load_creditors_db()
+
+    # 1. Приоритет — структурированный разбор сводной таблицы ОКБ «ДЕЙСТВУЮЩИЕ КРЕДИТНЫЕ ДОГОВОРЫ»
+    okb_result = _parse_okb_active_report(pages_text, creditors_db)
+    if okb_result is not None:
+        return okb_result
+
+    # 2. Универсальный фолбэк (НБКИ / нестандартные форматы)
+    text = "\n".join(p for p in pages_text if p and p.strip()).strip()
+    if not text:
+        return []
+
     found_map: Dict[str, Dict[str, str]] = {}
 
     def _add_creditor(name: str, inn: str = "", ogrn: str = "", address: str = "") -> None:
@@ -235,8 +549,7 @@ def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
         if not clean_name or _is_bki_or_noise(clean_name):
             return
 
-        # Обогащаем из справочника
-        matched = find_creditor_in_db(clean_name, inn=inn, ogrn=ogrn, db=db)
+        matched = find_creditor_in_db(clean_name, inn=inn, ogrn=ogrn, db=creditors_db)
         if matched:
             final_name = matched.get("name") or clean_name
             final_inn = matched.get("inn") or inn
@@ -259,7 +572,6 @@ def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
                 "address": final_addr,
             }
         else:
-            # Дополняем пустые поля, если встретились позже
             existing = found_map[key]
             if not existing["inn"] and final_inn:
                 existing["inn"] = final_inn
@@ -268,9 +580,8 @@ def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
             if not existing["address"] and final_addr:
                 existing["address"] = final_addr
 
-    # 1. Ищем явные упоминания кредиторов из справочника (по ИНН или названию/алиасу)
     text_low = text.lower().replace("ё", "е")
-    for item in db:
+    for item in creditors_db:
         inn = re.sub(r"\D", "", item.get("inn", ""))
         if inn and len(inn) >= 10 and inn in text:
             _add_creditor(item["name"], inn=inn, ogrn=item.get("ogrn", ""), address=item.get("address", ""))
@@ -285,18 +596,16 @@ def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
                 _add_creditor(item["name"], inn=inn, ogrn=item.get("ogrn", ""), address=item.get("address", ""))
                 break
 
-    # 2. Ищем организации по регулярному выражению (включая тех, кого нет в справочнике)
     for m in _ORG_REGEX.finditer(text):
         org_raw = m.group(0).strip()
         if _is_bki_or_noise(org_raw):
             continue
-        # Берём контекст вокруг совпадения для поиска ИНН/ОГРН
         start = max(0, m.start() - 40)
         end = min(len(text), m.end() + 200)
         window = text[start:end]
 
-        inn_m = re.search(r"ИНН[:\s№]*(\d{10,12})", window, re.IGNORECASE)
-        ogrn_m = re.search(r"ОГРН[:\s№]*(\d{13,15})", window, re.IGNORECASE)
+        inn_m = _OKB_INN_RE.search(window)
+        ogrn_m = _OKB_OGRN_RE.search(window)
         inn_val = inn_m.group(1) if inn_m else ""
         ogrn_val = ogrn_m.group(1) if ogrn_m else ""
 
@@ -304,3 +613,16 @@ def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
             _add_creditor(org_raw, inn=inn_val, ogrn=ogrn_val)
 
     return list(found_map.values())
+
+
+def parse_bki_pdf(pdf_path: str) -> List[Dict[str, str]]:
+    """Извлекает список уникальных кредиторов из PDF кредитного отчёта (ОКБ / НБКИ).
+
+    Возвращает список словарей:
+    ``[{"name": str, "inn": str, "ogrn": str, "address": str}, ...]``
+    """
+    if not pdf_path or not os.path.isfile(pdf_path):
+        raise FileNotFoundError(f"Файл отчёта не найден: {pdf_path}")
+
+    pages = _extract_pages_from_pdf(pdf_path)
+    return parse_bki_pages(pages)

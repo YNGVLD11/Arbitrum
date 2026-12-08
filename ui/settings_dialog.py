@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import shutil
 import subprocess
@@ -128,6 +129,7 @@ class AppSettings:
     def __init__(self):
         self.settings = QSettings("ArbitrTools", "ArbitrReportBuilder")
         self._migrate_legacy_settings_if_needed()
+        self._migrate_sro_fields()
 
     def _migrate_legacy_settings_if_needed(self):
         if self.settings.value("_migrated_from_legacy_v2", False, type=bool):
@@ -136,9 +138,97 @@ class AppSettings:
         legacy_keys = legacy.allKeys()
         if legacy_keys:
             for key in legacy_keys:
-                if not self.settings.contains(key):
-                    self.settings.setValue(key, legacy.value(key))
+                cur_val = self.settings.value(key, "")
+                leg_val = legacy.value(key)
+                if (not self.settings.contains(key) or str(cur_val or "").strip() == "") and leg_val not in (None, ""):
+                    self.settings.setValue(key, leg_val)
         self.settings.setValue("_migrated_from_legacy_v2", True)
+        self.settings.sync()
+
+    @staticmethod
+    def _parse_legacy_sro_requisites(raw_req: str) -> tuple[str, str, str]:
+        """Разбирает историческую строку «ОГРН ..., ИНН ..., адрес» на 3 отдельных поля."""
+        text = (raw_req or "").strip()
+        if not text:
+            return "", "", ""
+
+        ogrn = ""
+        inn = ""
+        m_ogrn = re.search(r"ОГРН\s*[:№]?\s*(\d{13,15})", text, re.IGNORECASE)
+        if m_ogrn:
+            ogrn = m_ogrn.group(1)[:13]
+            text = text[:m_ogrn.start()] + " " + text[m_ogrn.end():]
+
+        m_inn = re.search(r"ИНН\s*[:№]?\s*(\d{10,12})", text, re.IGNORECASE)
+        if m_inn:
+            inn = m_inn.group(1)[:10]
+            text = text[:m_inn.start()] + " " + text[m_inn.end():]
+
+        addr = re.sub(r"^[\s,;.:-]+|[\s,;.:-]+$", "", text)
+        addr = re.sub(r"\s*,\s*,+", ", ", addr)
+        addr = re.sub(r"\s+", " ", addr).strip(" ,;:-")
+        return ogrn, inn, addr
+
+    def _migrate_sro_fields(self, *, legacy_settings: QSettings | None = None):
+        """Однократно восстанавливает сведения о СРО после обновления со старых версий.
+
+        1) Если отдельные поля ОГРН/ИНН/адрес СРО пусты, но в текущей ветке есть
+           историческая строка ``manager_sro_requisites`` — разбирает и сохраняет их.
+        2) Если какие-то поля СРО всё ещё пусты — добирает их из старой ветки
+           ``("ArbitrReportBuilder", "Settings")`` (и при необходимости разбирает
+           оттуда ``manager_sro_requisites``).
+        """
+        if self.settings.value("_migrated_sro_v21", False, type=bool):
+            return
+
+        changed = False
+        sro_keys = (
+            "manager_sro",
+            "manager_sro_ogrn",
+            "manager_sro_inn",
+            "manager_sro_address",
+            "manager_sro_requisites",
+        )
+
+        def _fill_from_requisites():
+            nonlocal changed
+            ogrn = str(self.settings.value("manager_sro_ogrn", "", type=str) or "").strip()
+            inn = str(self.settings.value("manager_sro_inn", "", type=str) or "").strip()
+            addr = str(self.settings.value("manager_sro_address", "", type=str) or "").strip()
+            if ogrn and inn and addr:
+                return
+            legacy_req = str(self.settings.value("manager_sro_requisites", "", type=str) or "").strip()
+            if not legacy_req:
+                return
+            p_ogrn, p_inn, p_addr = self._parse_legacy_sro_requisites(legacy_req)
+            if not ogrn and p_ogrn:
+                self.settings.setValue("manager_sro_ogrn", p_ogrn)
+                changed = True
+            if not inn and p_inn:
+                self.settings.setValue("manager_sro_inn", p_inn)
+                changed = True
+            if not addr and p_addr:
+                self.settings.setValue("manager_sro_address", p_addr)
+                changed = True
+
+        # 1. Сначала разбираем собственную строку manager_sro_requisites
+        _fill_from_requisites()
+
+        # 2. Если что-то осталось пустым — добираем из legacy-ветки
+        missing_any = any(not str(self.settings.value(k, "", type=str) or "").strip() for k in sro_keys[:4])
+        if missing_any:
+            legacy = legacy_settings if legacy_settings is not None else QSettings("ArbitrReportBuilder", "Settings")
+            for k in sro_keys:
+                cur = str(self.settings.value(k, "", type=str) or "").strip()
+                if not cur:
+                    leg = str(legacy.value(k, "", type=str) or "").strip()
+                    if leg:
+                        self.settings.setValue(k, leg)
+                        changed = True
+            _fill_from_requisites()
+
+        self.settings.setValue("_migrated_sro_v21", True)
+        self.settings.sync()
 
     @property
     def output_dir(self) -> str:
@@ -214,15 +304,39 @@ class AppSettings:
     # -------------------------------------------------------------------------
     @property
     def manager_fio(self) -> str:
-        return self.settings.value("manager_fio", "")
+        return str(self.settings.value("manager_fio", "", type=str) or "")
 
     @manager_fio.setter
     def manager_fio(self, val: str):
         self.settings.setValue("manager_fio", val)
 
     @property
+    def manager_fio_gen(self) -> str:
+        return str(self.settings.value("manager_fio_gen", "", type=str) or "")
+
+    @manager_fio_gen.setter
+    def manager_fio_gen(self, val: str):
+        self.settings.setValue("manager_fio_gen", val)
+
+    @property
+    def manager_gender(self) -> str:
+        """'male' или 'female'. Если ещё не задан явно — определяется по отчеству АУ."""
+        saved = str(self.settings.value("manager_gender", "", type=str) or "").strip().lower()
+        if saved in ("male", "female"):
+            return saved
+        parts = self.manager_fio.split()
+        if len(parts) >= 3 and parts[2].lower().endswith(("вна", "чна", "шна", "ична", "инична")):
+            return "female"
+        return "male"
+
+    @manager_gender.setter
+    def manager_gender(self, val: str):
+        norm = "female" if (val or "").strip().lower() == "female" else "male"
+        self.settings.setValue("manager_gender", norm)
+
+    @property
     def manager_phone(self) -> str:
-        return self.settings.value("manager_phone", "")
+        return str(self.settings.value("manager_phone", "", type=str) or "")
 
     @manager_phone.setter
     def manager_phone(self, val: str):
@@ -230,7 +344,7 @@ class AppSettings:
 
     @property
     def manager_email(self) -> str:
-        return self.settings.value("manager_email", "")
+        return str(self.settings.value("manager_email", "", type=str) or "")
 
     @manager_email.setter
     def manager_email(self, val: str):
@@ -238,7 +352,7 @@ class AppSettings:
 
     @property
     def manager_inn(self) -> str:
-        return self.settings.value("manager_inn", "")
+        return str(self.settings.value("manager_inn", "", type=str) or "")
 
     @manager_inn.setter
     def manager_inn(self, val: str):
@@ -246,7 +360,7 @@ class AppSettings:
 
     @property
     def manager_snils(self) -> str:
-        return self.settings.value("manager_snils", "")
+        return str(self.settings.value("manager_snils", "", type=str) or "")
 
     @manager_snils.setter
     def manager_snils(self, val: str):
@@ -254,7 +368,7 @@ class AppSettings:
 
     @property
     def manager_corr_address(self) -> str:
-        return self.settings.value("manager_corr_address", "")
+        return str(self.settings.value("manager_corr_address", "", type=str) or "")
 
     @manager_corr_address.setter
     def manager_corr_address(self, val: str):
@@ -262,7 +376,7 @@ class AppSettings:
 
     @property
     def manager_sro(self) -> str:
-        return self.settings.value("manager_sro", "")
+        return str(self.settings.value("manager_sro", "", type=str) or "")
 
     @manager_sro.setter
     def manager_sro(self, val: str):
@@ -270,7 +384,7 @@ class AppSettings:
 
     @property
     def manager_sro_ogrn(self) -> str:
-        return self.settings.value("manager_sro_ogrn", "") or ""
+        return str(self.settings.value("manager_sro_ogrn", "", type=str) or "")
 
     @manager_sro_ogrn.setter
     def manager_sro_ogrn(self, val: str):
@@ -278,7 +392,7 @@ class AppSettings:
 
     @property
     def manager_sro_inn(self) -> str:
-        return self.settings.value("manager_sro_inn", "") or ""
+        return str(self.settings.value("manager_sro_inn", "", type=str) or "")
 
     @manager_sro_inn.setter
     def manager_sro_inn(self, val: str):
@@ -286,7 +400,7 @@ class AppSettings:
 
     @property
     def manager_sro_address(self) -> str:
-        return self.settings.value("manager_sro_address", "") or ""
+        return str(self.settings.value("manager_sro_address", "", type=str) or "")
 
     @manager_sro_address.setter
     def manager_sro_address(self, val: str):
@@ -302,9 +416,9 @@ class AppSettings:
         «ОГРН ..., ИНН ..., адрес» с пропуском пустых частей; иначе
         возвращается историческое значение ключа ``manager_sro_requisites``.
         """
-        ogrn = (self.settings.value("manager_sro_ogrn", "") or "").strip()
-        inn = (self.settings.value("manager_sro_inn", "") or "").strip()
-        address = (self.settings.value("manager_sro_address", "") or "").strip()
+        ogrn = self.manager_sro_ogrn.strip()
+        inn = self.manager_sro_inn.strip()
+        address = self.manager_sro_address.strip()
         if ogrn or inn or address:
             parts = []
             if ogrn:
@@ -314,7 +428,7 @@ class AppSettings:
             if address:
                 parts.append(address)
             return ", ".join(parts)
-        return self.settings.value("manager_sro_requisites", "") or ""
+        return str(self.settings.value("manager_sro_requisites", "", type=str) or "")
 
     @manager_sro_requisites.setter
     def manager_sro_requisites(self, val: str):
@@ -322,7 +436,7 @@ class AppSettings:
 
     @property
     def assistant_name(self) -> str:
-        return self.settings.value("assistant_name", "")
+        return str(self.settings.value("assistant_name", "", type=str) or "")
 
     @assistant_name.setter
     def assistant_name(self, val: str):
@@ -635,7 +749,7 @@ class SettingsDialog(QDialog):
         return container, edit
 
     def _required_manager_fields(self):
-        """10 обязательных полей вкладки «Реквизиты АУ».
+        """Обязательные поля вкладки «Реквизиты АУ».
 
         Возвращает список кортежей ``(поле, человекочитаемое название,
         требуемое количество цифр)``, где 0 означает «проверять цифры не
@@ -643,6 +757,7 @@ class SettingsDialog(QDialog):
         """
         return [
             (self.edit_mgr_fio, "ФИО управляющего", 0),
+            (self.edit_mgr_fio_gen, "ФИО в родительном падеже", 0),
             (self.edit_mgr_phone, "Телефон", 11),
             (self.edit_mgr_email, "Электронная почта", 0),
             (self.edit_mgr_inn, "ИНН управляющего", 12),
@@ -653,6 +768,25 @@ class SettingsDialog(QDialog):
             (self.edit_mgr_sro_inn, "ИНН СРО", 10),
             (self.edit_mgr_sro_addr, "Адрес СРО", 0),
         ]
+
+    def _on_mgr_fio_finished(self):
+        """Автоподстановка ФИО в родительном падеже и пола при вводе ФИО АУ."""
+        fio = self.edit_mgr_fio.text().strip()
+        if not fio:
+            return
+        if not self.edit_mgr_fio_gen.text().strip():
+            try:
+                from core.court_parser import inflect_fio
+                self.edit_mgr_fio_gen.setText(inflect_fio(fio, "gent") or fio)
+            except Exception:
+                self.edit_mgr_fio_gen.setText(fio)
+        if not getattr(self, "_mgr_gender_manual", False):
+            parts = fio.split()
+            is_fem = len(parts) >= 3 and parts[2].lower().endswith(("вна", "чна", "шна", "ична", "инична"))
+            if is_fem:
+                self.rb_mgr_female.setChecked(True)
+            else:
+                self.rb_mgr_male.setChecked(True)
 
     def _create_manager_page(self) -> QWidget:
         page = QWidget()
@@ -674,27 +808,36 @@ class SettingsDialog(QDialog):
         layout.setSpacing(10)
 
         # -------------------------------------------------------------
-        # Группа 1: Реквизиты арбитражного управляющего (6 обязательных)
+        # Группа 1: Реквизиты арбитражного управляющего
         # -------------------------------------------------------------
         mgr_group = QGroupBox("Реквизиты арбитражного управляющего")
         form_layout = QVBoxLayout(mgr_group)
         form_layout.setContentsMargins(14, 12, 14, 12)
         form_layout.setSpacing(8)
 
+        # Ряд 1: ФИО и ФИО в родительном падеже (симметрично 1:1)
         row1 = QHBoxLayout()
+        row1.setSpacing(10)
         box_fio, self.edit_mgr_fio = self._make_field(
             "ФИО управляющего *", "Иванов Иван Иванович")
-        row1.addWidget(box_fio, stretch=3)
+        self.edit_mgr_fio.editingFinished.connect(self._on_mgr_fio_finished)
+        row1.addWidget(box_fio, stretch=1)
 
-        box_phone, self.edit_mgr_phone = self._make_field(
-            "Телефон *", "+7 (999) 999-99-99", "+7 (999) 999-99-99;_")
-        row1.addWidget(box_phone, stretch=2)
+        box_fio_gen, self.edit_mgr_fio_gen = self._make_field(
+            "ФИО в родительном падеже *", "Иванова Ивана Ивановича")
+        row1.addWidget(box_fio_gen, stretch=1)
         form_layout.addLayout(row1)
 
+        # Ряд 2: Телефон, Почта, ИНН, СНИЛС (симметрично 1:1:1:1)
         row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        box_phone, self.edit_mgr_phone = self._make_field(
+            "Телефон *", "+7 (999) 999-99-99", "+7 (999) 999-99-99;_")
+        row2.addWidget(box_phone, stretch=1)
+
         box_email, self.edit_mgr_email = self._make_field(
             "Электронная почта *", "example@mail.ru")
-        row2.addWidget(box_email, stretch=2)
+        row2.addWidget(box_email, stretch=1)
 
         box_inn, self.edit_mgr_inn = self._make_field(
             "ИНН *", "12 цифр", "999999999999;_")
@@ -705,9 +848,34 @@ class SettingsDialog(QDialog):
         row2.addWidget(box_snils, stretch=1)
         form_layout.addLayout(row2)
 
+        # Ряд 3: Адрес
         box_addr, self.edit_mgr_addr = self._make_field(
             "Почтовый адрес для корреспонденции *", "Индекс, город, улица, дом, офис")
         form_layout.addWidget(box_addr)
+
+        # Ряд 4: Пол управляющего (для «передал / передала» в скрипте и «являющийся / являющаяся» в согласии)
+        gender_row = QHBoxLayout()
+        gender_row.setSpacing(14)
+        lbl_gender = QLabel("Пол управляющего:")
+        lbl_gender.setObjectName("hintLabel")
+        gender_row.addWidget(lbl_gender)
+
+        self.mgr_gender_group = QButtonGroup(self)
+        self.rb_mgr_male = QRadioButton("Мужской")
+        self.rb_mgr_female = QRadioButton("Женский")
+        self.mgr_gender_group.addButton(self.rb_mgr_male)
+        self.mgr_gender_group.addButton(self.rb_mgr_female)
+        self._mgr_gender_manual = False
+        self.rb_mgr_male.clicked.connect(lambda: setattr(self, "_mgr_gender_manual", True))
+        self.rb_mgr_female.clicked.connect(lambda: setattr(self, "_mgr_gender_manual", True))
+        gender_row.addWidget(self.rb_mgr_male)
+        gender_row.addWidget(self.rb_mgr_female)
+
+        lbl_gender_hint = QLabel("(используется в согласии АУ и скрипте-сообщении клиенту)")
+        lbl_gender_hint.setObjectName("hintLabel")
+        gender_row.addWidget(lbl_gender_hint)
+        gender_row.addStretch()
+        form_layout.addLayout(gender_row)
 
         layout.addWidget(mgr_group)
 
@@ -1293,7 +1461,23 @@ class SettingsDialog(QDialog):
         self._on_format_changed()
 
         # Manager
-        self.edit_mgr_fio.setText(self.app_settings.manager_fio)
+        mgr_fio = self.app_settings.manager_fio
+        mgr_fio_gen = self.app_settings.manager_fio_gen
+        if not mgr_fio_gen and mgr_fio.strip():
+            try:
+                from core.court_parser import inflect_fio
+                mgr_fio_gen = inflect_fio(mgr_fio.strip(), "gent") or mgr_fio.strip()
+            except Exception:
+                mgr_fio_gen = mgr_fio.strip()
+        self.edit_mgr_fio.setText(mgr_fio)
+        self.edit_mgr_fio_gen.setText(mgr_fio_gen)
+        if self.app_settings.manager_gender == "female":
+            self.rb_mgr_female.setChecked(True)
+        else:
+            self.rb_mgr_male.setChecked(True)
+        self._mgr_gender_manual = bool(
+            str(self.app_settings.settings.value("manager_gender", "", type=str) or "").strip()
+        )
         self.edit_mgr_phone.setText(self.app_settings.manager_phone)
         self.edit_mgr_email.setText(self.app_settings.manager_email)
         self.edit_mgr_inn.setText(self.app_settings.manager_inn)
@@ -1797,6 +1981,10 @@ class SettingsDialog(QDialog):
         widget.setFocus()
 
     def _save_values(self):
+        # Автозаполняем родительный падеж ФИО перед валидацией, если ФИО АУ уже указано
+        if self.edit_mgr_fio.text().strip() and not self.edit_mgr_fio_gen.text().strip():
+            self._on_mgr_fio_finished()
+
         # Валидация обязательных реквизитов АУ запускается, только если пользователь
         # действительно начал заполнять поля управляющего (простой просмотр вкладки
         # не должен блокировать сохранение темы или папки).
@@ -1833,6 +2021,8 @@ class SettingsDialog(QDialog):
 
         # 2. Manager requisites
         self.app_settings.manager_fio = self.edit_mgr_fio.text().strip()
+        self.app_settings.manager_fio_gen = self.edit_mgr_fio_gen.text().strip()
+        self.app_settings.manager_gender = "female" if self.rb_mgr_female.isChecked() else "male"
         self.app_settings.manager_phone = self.edit_mgr_phone.text().strip()
         self.app_settings.manager_email = self.edit_mgr_email.text().strip()
         self.app_settings.manager_inn = self.edit_mgr_inn.text().strip()
@@ -1842,7 +2032,11 @@ class SettingsDialog(QDialog):
         self.app_settings.manager_sro_ogrn = self.edit_mgr_sro_ogrn.text().strip()
         self.app_settings.manager_sro_inn = self.edit_mgr_sro_inn.text().strip()
         self.app_settings.manager_sro_address = self.edit_mgr_sro_addr.text().strip()
+        # Поддерживаем актуальной и сводную строку реквизитов СРО (обратная совместимость)
+        self.app_settings.manager_sro_requisites = self.app_settings.manager_sro_requisites
         self.app_settings.assistant_name = self.edit_assistant_name.text().strip()
+        # Явно сбрасываем настройки на диск / в реестр Windows
+        self.app_settings.settings.sync()
 
         # 3. Apply pending signature changes only on Save
         from core.database import get_signature_path

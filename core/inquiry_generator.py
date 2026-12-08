@@ -524,6 +524,44 @@ def generate_single_inquiry(
             if "{{DEBTOR_PASS_SERIES}}" in p.text:
                 p.text = pass_pattern.sub(")", p.text)
 
+    # 3.5 Handle optional Spouse SNILS omission if empty
+    if not spouse_snils:
+        def _strip_spouse_snils(text: str) -> str:
+            if "{{SPOUSE_SNILS}}" not in text:
+                return text
+            # «..., СНИЛС: {{SPOUSE_SNILS}} ИНН: ...» или «..., СНИЛС: {{SPOUSE_SNILS}}, ИНН: ...» -> «..., ИНН: ...»
+            out = re.sub(
+                r',\s*СНИЛС\s*:?\s*\{\{SPOUSE_SNILS\}\}\s*,?\s*(?=[А-ЯЁA-Zа-яёa-z])',
+                ', ',
+                text,
+                flags=re.IGNORECASE,
+            )
+            # «..., СНИЛС: {{SPOUSE_SNILS}})» -> «...)»
+            out = re.sub(
+                r',\s*СНИЛС\s*:?\s*\{\{SPOUSE_SNILS\}\}\s*(?=[).;])',
+                '',
+                out,
+                flags=re.IGNORECASE,
+            )
+            # «СНИЛС: {{SPOUSE_SNILS}}, » -> «»
+            out = re.sub(
+                r'СНИЛС\s*:?\s*\{\{SPOUSE_SNILS\}\}\s*,?\s*',
+                '',
+                out,
+                flags=re.IGNORECASE,
+            )
+            return out
+
+        for p in doc.paragraphs:
+            if "{{SPOUSE_SNILS}}" in p.text:
+                p.text = _strip_spouse_snils(p.text)
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    for cp in cell.paragraphs:
+                        if "{{SPOUSE_SNILS}}" in cp.text:
+                            cp.text = _strip_spouse_snils(cp.text)
+
     # 4. Replacement Map (regular text, no bold)
     tag_map = {
         "{{CASE_NUMBER}}": case_no,

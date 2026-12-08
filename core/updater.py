@@ -15,7 +15,7 @@ from core.logging_setup import get_logger
 
 logger = get_logger(__name__)
 
-CURRENT_VERSION = "v2.0.0"
+CURRENT_VERSION = "v2.1.0"
 GITHUB_REPO = "YNGVLD11/Arbitrum"
 LATEST_RELEASE_WEB_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

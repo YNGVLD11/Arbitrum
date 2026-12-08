@@ -431,7 +431,26 @@ _FIO_RE = re.compile(
 _WATERMARK_RE = re.compile(r"российская\s*федерация|российской\s*федерации", re.IGNORECASE)
 
 _BIRTH_LABEL_RE = re.compile(r"место\s*рождения", re.IGNORECASE)
-_ISSUED_LABEL_RE = re.compile(r"выдан[аи]?", re.IGNORECASE)
+_ISSUED_LABEL_RE = re.compile(r"(?:паспорт\s+)?выд[аое]н[аи]?|паспорт\s+выд[а-яё]{1,4}", re.IGNORECASE)
+
+#: Признаки строки с наименованием органа, выдавшего паспорт РФ (фолбэк,
+#: если бланковая подпись «Паспорт выдан» не распозналась или оказалась ниже).
+_AUTHORITY_START_RE = re.compile(
+    r"\b(?:"
+    r"гу\s*мвд|умвд|омвд|мо\s*мвд|мвд\s+россии|уфмс|оуфмс|тп\s*уфмс|фмс\s+россии|"
+    r"отдел(?:ом|ением)?\s+(?:уфмс|оуфмс|мвд|умвд|омвд|по\s+вопросам\s+миграции|внутренних\s+дел)|"
+    r"управлением\s+(?:мвд|уфмс|фмс|внутренних\s+дел)|"
+    r"овд|ровд|говд|увд|пвс"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_MRZ_CHAR_MAP = str.maketrans({
+    "О": "0", "З": "3", "В": "8", "Б": "6", "Ч": "4",
+    "А": "A", "Е": "E", "К": "K", "М": "M", "Н": "H",
+    "Р": "P", "С": "C", "Т": "T", "Х": "X", "У": "Y",
+    "«": "<", "‹": "<", "«": "<",
+})
 
 
 def _valid_date(day: int, month: int, year: int) -> bool:
@@ -465,6 +484,33 @@ def _context(text: str, position: int, before: int = 40, after: int = 40) -> str
     return text[max(0, position - before): position + after].lower()
 
 
+def _mrz_check_digit(field: str) -> int:
+    """Контрольная цифра ICAO 9303 (веса 7, 3, 1 по модулю 10)."""
+    weights = (7, 3, 1)
+    total = 0
+    for idx, ch in enumerate(field):
+        if "0" <= ch <= "9":
+            val = ord(ch) - ord("0")
+        elif "A" <= ch <= "Z":
+            val = ord(ch) - ord("A") + 10
+        else:
+            val = 0
+        total += val * weights[idx % 3]
+    return total % 10
+
+
+def _is_mrz_line(line: str) -> bool:
+    """Определяет, относится ли строка OCR к машиночитаемой зоне (MRZ)."""
+    compact = line.replace(" ", "").upper().translate(_MRZ_CHAR_MAP)
+    if "PNRUS" in compact:
+        return True
+    if compact.count("<") >= 4 and ("RUS" in compact or re.search(r"\d{9,10}", compact)):
+        return True
+    if re.search(r"\d{9,10}RUS\d{6}", compact):
+        return True
+    return False
+
+
 def _parse_mrz(lines: Iterable[str]) -> dict:
     """Разбирает машиночитаемую запись (две строки ``PNRUS…`` внизу).
 
@@ -474,12 +520,12 @@ def _parse_mrz(lines: Iterable[str]) -> dict:
       * позиция 9 — контрольная цифра (не входит ни в серию, ни в номер);
       * после ``RUS``, даты рождения, пола и блока ``<<<<`` (поз. 28) — 4-я цифра серии.
     """
-    result = {"series": "", "number": "", "birth_date": ""}
+    result = {"series": "", "number": "", "birth_date": "", "check_ok": False}
 
     mrz_lines = []
     for line in lines:
-        compact = line.replace(" ", "").upper()
-        if "PNRUS" in compact or (compact.count("<") >= 5 and "RUS" in compact):
+        compact = line.replace(" ", "").upper().translate(_MRZ_CHAR_MAP)
+        if _is_mrz_line(line):
             mrz_lines.append(compact)
 
     if not mrz_lines:
@@ -488,13 +534,21 @@ def _parse_mrz(lines: Iterable[str]) -> dict:
     joined = "\n".join(mrz_lines)
 
     for line in mrz_lines:
-        digits_match = re.search(r"(\d{9})\d?RUS", line)
+        # 9 цифр документа + 1 контрольная цифра + RUS (иногда контрольная цифра теряется)
+        digits_match = re.search(r"(\d{9})(\d)?RUS", line)
         if not digits_match:
             continue
         doc_nine = digits_match.group(1)
+        check_ch = digits_match.group(2)
+        if check_ch is not None and check_ch.isdigit():
+            result["check_ok"] = (_mrz_check_digit(doc_nine) == int(check_ch))
+
         series_first3 = doc_nine[:3]
         result["number"] = doc_nine[3:9]
-        opt_match = re.search(r"RUS\d{6}\d?[MF<]<+(\d)", line)
+
+        # 4-я цифра серии стоит на позиции 28: после RUS + YYMMDD + check + sex + 7 символов '<'
+        # Допускаем 1..10 символов '<' (или ошибочно распознанных 'K'/'C'/'(')
+        opt_match = re.search(r"RUS\d{6}\d?[MF<1I][<KC(]{3,12}(\d)", line)
         if opt_match:
             result["series"] = series_first3 + opt_match.group(1)
         if result["number"]:
@@ -511,13 +565,19 @@ def _parse_mrz(lines: Iterable[str]) -> dict:
 
 
 def _find_series_number(digit_text: str, raw_low: str) -> tuple[str, str]:
-    """Ищет серию (4 цифры) и номер (6 цифр) в обычном тексте.
+    """Ищет серию (4 цифры) и номер (6 цифр) в обычном тексте (кроме MRZ).
 
     Числа ищем в «оцифрованном» тексте, а контекст подсказок («серия»,
     «номер») читаем в исходном: там буква «о» осталась буквой.
     """
     best: tuple[int, str, str] | None = None
     for match in _SERIES_NUMBER_RE.finditer(digit_text):
+        # Защита от захвата 10-значного блока MRZ вида «4521533894RUS...»
+        # (в MRZ это 3 цифры серии + 6 цифр номера + 1 контрольная цифра, а не 4+6).
+        tail_after = digit_text[match.end(): match.end() + 8].upper()
+        if "RUS" in tail_after or "<" in tail_after:
+            continue
+
         series = match.group(1) + match.group(2)
         number = match.group(3)
         if not series[:2] or series[:2] == "00":
@@ -564,30 +624,24 @@ def _clean_issued_by(raw: str) -> str:
     return text.strip(" .,:;-")
 
 
-def _find_issued_by(text: str) -> str:
-    """Наименование органа: текст после «выдан» до даты, кода или ярлыка.
-
-    Наименование занимает 2–3 строки бланка, поэтому читаем строки подряд,
-    но останавливаемся на следующем ярлыке («Дата выдачи», «Код…»), иначе
-    в поле попадает половина бланка.
-    """
-    match = _ISSUED_LABEL_RE.search(text)
-    if not match:
-        return ""
-
+def _collect_issued_lines(tail: str) -> str:
+    """Собирает 1–3 строки наименования органа выдачи до даты, кода или ярлыка."""
     stop_labels = (
         "серия", "номер", "дата", "код", "место рождения", "место",
-        "пол", "подпись", "личная подпись",
+        "пол", "подпись", "личная подпись", "фамилия", "имя", "отчество",
     )
 
     kept: list[str] = []
-    tail = text[match.end(): match.end() + 400]
     for raw_line in tail.splitlines():
         line = raw_line.strip(" .,:;-")
         if not line:
             continue
-        if kept and line.lower().startswith(stop_labels):
+        if _is_mrz_line(line):
             break
+        if line.lower().startswith(stop_labels):
+            if kept:
+                break
+            continue
 
         cut = len(line)
         date_match = _DATE_RE.search(line)
@@ -600,10 +654,30 @@ def _find_issued_by(text: str) -> str:
         fragment = line[:cut].strip(" .,:;-")
         if fragment:
             kept.append(fragment)
-        if cut < len(line) or len(kept) >= 3:
+        if (cut < len(line) and kept) or len(kept) >= 3:
             break
 
     return _clean_issued_by(" ".join(kept))
+
+
+def _find_issued_by(text: str) -> str:
+    """Наименование органа: текст после «выдан» или по ключевым словам органа (ГУ МВД, УФМС…)."""
+    for match in _ISSUED_LABEL_RE.finditer(text):
+        tail = text[match.end(): match.end() + 450]
+        candidate = _collect_issued_lines(tail)
+        if len(candidate) >= 5:
+            return candidate
+
+    # Фолбэк: ищем непосредственно наименование органа (ГУ МВД, УФМС, ОВД и т.д.),
+    # если бланковая надпись «Паспорт выдан» не прочиталась или оказалась смещена.
+    auth_match = _AUTHORITY_START_RE.search(text)
+    if auth_match:
+        tail = text[auth_match.start(): auth_match.start() + 450]
+        candidate = _collect_issued_lines(tail)
+        if len(candidate) >= 5:
+            return candidate
+
+    return ""
 
 
 _FIO_STOP_WORDS = {
@@ -752,10 +826,20 @@ def parse_passport_image(file_path_or_bytes) -> dict:
     # Перевод посимвольный, поэтому позиции совпадают с исходным текстом.
     digit_text = raw_text.translate(_DIGIT_LOOKALIKES)
 
+    non_mrz_lines = [line for line in lines if not _is_mrz_line(line)]
+    non_mrz_text = "\n".join(non_mrz_lines)
+    non_mrz_digit_text = non_mrz_text.translate(_DIGIT_LOOKALIKES)
+    non_mrz_low = non_mrz_text.lower()
+
     mrz = _parse_mrz(lines)
-    series, number = _find_series_number(digit_text, raw_low)
-    if not (series and number) and mrz["series"]:
-        series, number = mrz["series"], mrz["number"]
+    series, number = _find_series_number(non_mrz_digit_text, non_mrz_low)
+    if mrz["series"] and mrz["number"]:
+        # Если MRZ прошла проверку контрольной цифры или обычный текст не дал серию/номер —
+        # доверяем MRZ (машиночитаемый шрифт читается точнее вертикального красного штампа).
+        if mrz.get("check_ok") or not (series and number):
+            series, number = mrz["series"], mrz["number"]
+    elif not number and mrz["number"]:
+        number = mrz["number"]
     result["passport_series"] = series
     result["passport_number"] = number
 

@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import shutil
 
 # Символы, запрещённые в именах файлов Windows, плюс управляющие символы.
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -112,6 +114,33 @@ def build_doc_filename(
     return safe_filename(raw, default=f"Документ{ext_norm}")
 
 
+def build_consent_filename(
+    manager_fio_gen: str = "",
+    debtor_fio: str = "",
+    ext: str = ".docx",
+    manager_fio_fallback: str = "",
+) -> str:
+    """Формат имени файла Согласия АУ:
+    «Заявка АУ (Фамилия И.О. АУ в род. падеже) (Фамилия И.О. должника в им. падеже).ext».
+    """
+    ext_norm = ext if (not ext or ext.startswith(".")) else f".{ext}"
+    mgr_gen = (manager_fio_gen or "").strip()
+    if not mgr_gen and (manager_fio_fallback or "").strip():
+        try:
+            from core.court_parser import inflect_fio
+            mgr_gen = (inflect_fio(manager_fio_fallback.strip(), "gent") or manager_fio_fallback).strip()
+        except Exception:
+            mgr_gen = manager_fio_fallback.strip()
+
+    parts = ["Заявка АУ"]
+    if mgr_gen:
+        parts.append(f"({format_debtor_initials(mgr_gen)})")
+    if debtor_fio and debtor_fio.strip():
+        parts.append(f"({format_debtor_initials(debtor_fio)})")
+    raw = " ".join(parts) + ext_norm
+    return safe_filename(raw, default=f"Заявка АУ{ext_norm}")
+
+
 def unique_filepath(directory: str, filename: str) -> str:
     """Возвращает свободный путь в каталоге, добавляя « (2)», « (3)» при совпадении имени."""
     safe = safe_filename(filename)
@@ -153,6 +182,83 @@ def get_debtor_dir(
     if create:
         os.makedirs(target, exist_ok=True)
     return target
+
+
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def save_attached_file(
+    base_out_dir: str,
+    full_name: str,
+    case_number: str,
+    source,
+    *,
+    default_name: str = "Прикрепленный_файл.png",
+    subfolder: str = "Прикрепленные файлы",
+) -> str:
+    """Копирует прикреплённый для парсинга файл (или байты из буфера) в папку должника.
+
+    Сохраняет в подпапку ``Прикрепленные файлы`` внутри папки должника.
+    Если файл с таким именем и тем же содержимым уже есть в папке (например,
+    при повторном распознавании), дубликат не создаётся. При разном содержимом
+    добавляется суффикс ``(2)``, ``(3)`` и т.д.
+    Возвращает путь к сохранённому файлу или ``""``, если сохранить не удалось.
+    """
+    if not base_out_dir or not (full_name or "").strip():
+        return ""
+
+    try:
+        target_dir = get_debtor_dir(
+            base_out_dir, full_name, case_number, subfolder=subfolder, create=True
+        )
+    except OSError:
+        return ""
+
+    if isinstance(source, (str, os.PathLike)):
+        src_path = os.path.normpath(str(source))
+        if not os.path.isfile(src_path):
+            return ""
+        # Если файл уже лежит в целевой подпапке, повторно не копируем
+        if os.path.normcase(os.path.dirname(src_path)) == os.path.normcase(target_dir):
+            return src_path
+
+        fname = safe_filename(os.path.basename(src_path), default=default_name)
+        candidate = os.path.join(target_dir, fname)
+        if os.path.exists(candidate):
+            try:
+                if (
+                    os.path.getsize(candidate) == os.path.getsize(src_path)
+                    and _file_sha256(candidate) == _file_sha256(src_path)
+                ):
+                    return candidate
+            except OSError:
+                pass
+            candidate = unique_filepath(target_dir, fname)
+
+        try:
+            shutil.copy2(src_path, candidate)
+            return candidate
+        except OSError:
+            return ""
+
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        payload = bytes(source)
+        if not payload:
+            return ""
+        dest = unique_filepath(target_dir, default_name)
+        try:
+            with open(dest, "wb") as fh:
+                fh.write(payload)
+            return dest
+        except OSError:
+            return ""
+
+    return ""
 
 
 def rename_debtor_dir_if_exists(

@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.report_page.refresh_debtors()
 
     def _on_settings_saved(self):
+        self.app_settings.settings.sync()
         new_theme = self.app_settings.theme
         if new_theme != self.current_theme:
             self._apply_theme(new_theme)

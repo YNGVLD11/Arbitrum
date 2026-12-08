@@ -47,7 +47,7 @@ from core.doc_builder import (
 )
 from core.inquiry_generator import detect_region_info, get_regions_dict
 from core.logging_setup import get_logger
-from core.paths import get_debtor_dir, read_text_file
+from core.paths import get_debtor_dir, read_text_file, save_attached_file
 from ui.themes import color as theme_color, repolish
 from ui.widgets.debtor_form import DebtorFormWidget
 from ui.widgets.kad_widget import EmbeddedKadWidget
@@ -55,16 +55,88 @@ from ui.worker import run_with_progress
 
 logger = get_logger(__name__)
 
+# Формат элемента: (key, короткая подпись чекбокса, текст в сообщении, включён по умолчанию)
 FIRST_CONTACT_DOCS = [
-    ("pass", "Паспорт (все заполненные страницы)", True),
-    ("inn", "ИНН", True),
-    ("snils", "СНИЛС", True),
-    ("marriage_kids", "Свидетельство о браке, о рождении детей", True),
-    ("deals", "Документы по сделкам (договоры о продаже)", True),
-    ("creditors", "Сведения о кредиторах (кто, сколько должны)", True),
-    ("bank_stmts", "Выписки по текущим счетам (2-3 справок будет достаточно)", True),
-    ("gosuslugi", "Логин и пароль от госуслуг", True),
+    ("pass", "Паспорт (все страницы)", "Паспорт (все страницы)", True),
+    ("inn", "ИНН", "ИНН", True),
+    ("snils", "СНИЛС", "СНИЛС", True),
+    (
+        "marriage_kids",
+        "Свидетельство о браке, о рождении детей (если есть)",
+        "Свидетельство о браке, о рождении детей (если есть)",
+        True,
+    ),
+    (
+        "deals",
+        "Документы по сделкам (договоры о продаже)",
+        "Документы по сделкам (договоры о продаже)",
+        True,
+    ),
+    (
+        "creditors",
+        "Сведения о кредиторах (кто, сколько должны)",
+        "Сведения о кредиторах (кто, сколько должны)",
+        True,
+    ),
+    (
+        "bank_stmts",
+        "Выписки по текущим счетам (2-3 справок)",
+        "Выписки по текущим счетам (2-3 справок будет достаточно)",
+        True,
+    ),
+    (
+        "employment",
+        "Сведения о трудовой деятельности (место работы, зарплата, 2-НДФЛ)",
+        "Сведения о трудовой деятельности (наименование организации, в которой работаете, размер заработной платы, справки 2-ндфл за последние 3 года)",
+        True,
+    ),
+    ("gosuslugi", "Логин и пароль от госуслуг", "Логин и пароль от госуслуг", True),
 ]
+
+
+def build_first_contact_script(
+    debtor_fio: str,
+    assistant_name: str,
+    manager_fio: str,
+    manager_gender: str,
+    checked_keys: List[str],
+) -> str:
+    """Формирует текст приветственного сообщения клиенту по выбранным чекбоксам."""
+    parts = (debtor_fio or "").strip().split()
+    greeting_name = f"{parts[1]} {parts[2]}" if len(parts) >= 3 else (parts[1] if len(parts) == 2 else (parts[0] if parts else ""))
+    assistant = (assistant_name or "").strip()
+
+    mgr_parts = (manager_fio or "").strip().split()
+    mgr_first_name = mgr_parts[1] if len(mgr_parts) >= 2 else (mgr_parts[0] if mgr_parts else "")
+    passed_verb = "передала" if (manager_gender or "").strip().lower() == "female" else "передал"
+
+    hello = f"{greeting_name}, здравствуйте!" if greeting_name else "Здравствуйте!"
+    first_line = f"{hello} Меня зовут {assistant}." if assistant else hello
+
+    blocks: List[str] = [
+        first_line,
+        "Я буду писать заявление на ваше банкротство.",
+    ]
+    if mgr_first_name:
+        blocks.append(f"Контакт {passed_verb} {mgr_first_name}.")
+
+    checked_set = set(checked_keys)
+    regular_docs = [
+        msg_text
+        for key, _cb_label, msg_text, _default in FIRST_CONTACT_DOCS
+        if key != "gosuslugi" and key in checked_set
+    ]
+    if regular_docs:
+        blocks.append("Для написания заявления отправьте пожалуйста фото или скан следующих документов:")
+        blocks.append("\n".join(regular_docs))
+
+    if "gosuslugi" in checked_set:
+        blocks.append(
+            "Логин и пароль от госуслуг\n"
+            "Все остальные справки и документы будут скачиваться оттуда."
+        )
+
+    return "\n\n".join(blocks)
 
 
 class _CourtDropBanner(QFrame):
@@ -838,8 +910,8 @@ class KartotekaPage(QWidget):
         sc_lay = QGridLayout(self.script_checks_frame)
         sc_lay.setContentsMargins(12, 10, 12, 10)
         sc_lay.setSpacing(6)
-        for idx, (key, title, default) in enumerate(FIRST_CONTACT_DOCS):
-            cb = QCheckBox(title)
+        for idx, (key, cb_label, _msg_text, default) in enumerate(FIRST_CONTACT_DOCS):
+            cb = QCheckBox(cb_label)
             cb.setChecked(default)
             cb.toggled.connect(self._update_script_preview)
             sc_lay.addWidget(cb, idx // 2, idx % 2)
@@ -873,29 +945,29 @@ class KartotekaPage(QWidget):
             return
         raw = self._selected_debtor.get("parsed_raw") or {}
         fio = (self._selected_debtor.get("full_name") or raw.get("debtor_fio") or "").strip()
-        parts = fio.split()
-        greeting_name = f"{parts[1]} {parts[2]}" if len(parts) >= 3 else (parts[1] if len(parts) == 2 else fio)
         assistant = (getattr(self.settings, "assistant_name", "") or "").strip()
         mgr_fio = (getattr(self.settings, "manager_fio", "") or "").strip()
+        mgr_gender = (getattr(self.settings, "manager_gender", "male") or "male").strip()
         case_no = (self._selected_debtor.get("case_number") or raw.get("case_number") or "").strip()
         dec_date = (raw.get("decision_date") or "").strip()
 
-        intro = f"Здравствуйте{', ' + greeting_name if greeting_name else ''}!"
-        if assistant:
-            intro += f" Меня зовут {assistant}, я помощник финансового управляющего {mgr_fio}."
-        elif mgr_fio:
-            intro += f" С вами связывается финансовый управляющий {mgr_fio}."
-
         if self._script_mode == "first":
-            docs = [title for key, title, _ in FIRST_CONTACT_DOCS if self._script_checks[key].isChecked()]
-            docs_str = "\n".join(f"– {d}" for d in docs)
-            text = (
-                f"{intro}\n\n"
-                f"Для дальнейшей работы по вашему делу о банкротстве прошу направить следующие документы:\n"
-                f"{docs_str}\n\n"
-                f"Если по какому-то пункту возникнут вопросы – напишите, я подскажу."
+            checked_keys = [key for key, cb in self._script_checks.items() if cb.isChecked()]
+            text = build_first_contact_script(
+                debtor_fio=fio,
+                assistant_name=assistant,
+                manager_fio=mgr_fio,
+                manager_gender=mgr_gender,
+                checked_keys=checked_keys,
             )
         else:
+            parts = fio.split()
+            greeting_name = f"{parts[1]} {parts[2]}" if len(parts) >= 3 else (parts[1] if len(parts) == 2 else fio)
+            intro = f"Здравствуйте{', ' + greeting_name if greeting_name else ''}!"
+            if assistant:
+                intro += f" Меня зовут {assistant}, я помощник финансового управляющего {mgr_fio}."
+            elif mgr_fio:
+                intro += f" С вами связывается финансовый управляющий {mgr_fio}."
             text = (
                 f"{intro}\n\n"
                 f"По вашему делу № {case_no or '___'} (решение суда от {dec_date or '___'}) введена процедура "
@@ -1156,11 +1228,12 @@ class KartotekaPage(QWidget):
     def create_debtor_from_court_file(self, file_path: str) -> Optional[int]:
         """Парсит судебный акт, создаёт/обновляет карточку и открывает её в досье."""
         holder: Dict[str, Any] = {}
+        mgr_fio = (getattr(self.settings, "manager_fio", "") or "").strip() if self.settings else ""
 
         self._court_worker = run_with_progress(
             self,
             "Разбор судебного акта...",
-            lambda _emit, _cancel: parse_court_decision(file_path),
+            lambda _emit, _cancel: parse_court_decision(file_path, manager_fio=mgr_fio),
             lambda res: holder.__setitem__("parsed", res),
             lambda err: holder.__setitem__("err", err),
             show_cancel=False,
@@ -1187,6 +1260,9 @@ class KartotekaPage(QWidget):
             address=parsed.get("debtor_address", ""),
             raw_data=parsed,
         )
+        base_dir = self.settings.resolve_output_dir() if self.settings else ""
+        if base_dir:
+            save_attached_file(base_dir, fio, case_no, file_path, default_name="Судебный акт.pdf")
         self.open_debtor(new_id, tab_index=0)
         self.debtors_changed.emit()
         return new_id

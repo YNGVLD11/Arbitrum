@@ -188,30 +188,14 @@ def generate_kommersant_doc(debtor_data: dict, manager_settings, output_path: st
         logger.warning("Незаполненные плейсхолдеры в заявке Коммерсантъ: %s", sorted(leftover))
 
     short_mgr = format_short_fio(mgr_fio)
-    # Подпись – только пользовательская, из профиля. В шаблон факсимиле
-    # не входит (раньше в нём лежала опубликованная подпись).
+    # Подпись – только пользовательская, из профиля.
     from core.database import get_signature_path
     user_sig_path = get_signature_path()
     has_user_sig = os.path.exists(user_sig_path)
-    drawing_el = None
+
     if len(doc.tables) > 1:
         t1 = doc.tables[1]
-        if len(t1.rows) > 0 and len(t1.rows[0].cells) > 1:
-            drawings = t1.rows[0].cells[1].paragraphs[0]._p.xpath('.//w:drawing')
-            if drawings and has_user_sig:
-                drawing_el = drawings[0]
-                # Replace drawing image blob with user's signature
-                blips = t1.rows[0].cells[1]._tc.xpath('.//a:blip')
-                if blips:
-                    rId = blips[0].get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
-                    if rId and rId in doc.part.related_parts:
-                        try:
-                            with open(user_sig_path, 'rb') as f_sig:
-                                doc.part.related_parts[rId]._blob = f_sig.read()
-                        except Exception:
-                            pass
-
-        # Удаляем Table 1 и соседние пустые абзацы из тела документа
+        # Удаляем служебную Table 1 и соседние пустые абзацы из тела документа
         body = doc._body._element
         tbl1_el = t1._tbl
         prev = tbl1_el.getprevious()
@@ -233,28 +217,35 @@ def generate_kommersant_doc(debtor_data: dict, manager_settings, output_path: st
     r_sig_txt.font.size = Pt(8.5)
     r_sig_txt.bold = True
 
-    if drawing_el is not None:
-        # Корректируем размеры рисунка для идеальной компактности
-        wp_inline = drawing_el.xpath('.//wp:inline')
-        if wp_inline:
-            ext_list = wp_inline[0].xpath('.//wp:extent')
-            if ext_list:
-                ext_list[0].set('cx', '520000')
-                ext_list[0].set('cy', '520000')
-        xfrm_list = drawing_el.xpath('.//a:xfrm/a:ext')
-        if xfrm_list:
-            xfrm_list[0].set('cx', '520000')
-            xfrm_list[0].set('cy', '520000')
+    if has_user_sig:
+        try:
+            # Сохраняем пропорции подписи, ограничивая высоту (~1.3 см) и ширину (~2.2 см)
+            from PIL import Image
+            with Image.open(user_sig_path) as im:
+                img_w, img_h = im.size
+            aspect = img_w / max(1, img_h)
+            max_h_cm = 1.3
+            max_w_cm = 2.2
+            if aspect >= 1.0:
+                sig_w_cm = min(max_w_cm, max_h_cm * aspect)
+                sig_h_cm = sig_w_cm / aspect
+            else:
+                sig_h_cm = max_h_cm
+                sig_w_cm = sig_h_cm * aspect
+        except Exception:
+            sig_w_cm = 1.6
+            sig_h_cm = 1.3
 
-        # Опускаем картинку на базовую линию текста через w:position, чтобы она была на одном вертикальном уровне
-        r_sig_img = OxmlElement('w:r')
-        rPr = OxmlElement('w:rPr')
-        pos = OxmlElement('w:position')
-        pos.set(qn('w:val'), '-18')
-        rPr.append(pos)
-        r_sig_img.append(rPr)
-        r_sig_img.append(drawing_el)
-        p_sig._p.append(r_sig_img)
+        try:
+            r_sig_img = p_sig.add_run()
+            # Опускаем картинку на базовую линию текста через w:position
+            rPr = r_sig_img._r.get_or_add_rPr()
+            pos = OxmlElement('w:position')
+            pos.set(qn('w:val'), '-18')
+            rPr.append(pos)
+            r_sig_img.add_picture(user_sig_path, width=Cm(sig_w_cm), height=Cm(sig_h_cm))
+        except Exception:
+            logger.warning("Не удалось вставить подпись в заявку Коммерсантъ", exc_info=True)
 
     # Устанавливаем комфортные отступы документа, чтобы весь контент гарантированно умещался на 1 листе
     for section in doc.sections:
@@ -300,16 +291,6 @@ def generate_efrsb_doc(debtor_data: dict, manager_settings, output_path: str):
     mgr_sro = getattr(manager_settings, "manager_sro", "") or ""
     approved_verb = "утверждена" if _is_female_fio(mgr_fio) else "утвержден"
     sro_suffix = f" – член {mgr_sro}" if mgr_sro else ""
-
-    # Заголовок
-    p_title = doc.add_paragraph()
-    p_title.paragraph_format.space_before = Pt(0)
-    p_title.paragraph_format.space_after = Pt(14)
-    p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r_t = p_title.add_run("СООБЩЕНИЕ О ВВЕДЕНИИ РЕАЛИЗАЦИИ ИМУЩЕСТВА (ДЛЯ ЕФРСБ)")
-    r_t.bold = True
-    r_t.font.name = "Times New Roman"
-    r_t.font.size = Pt(12)
 
     paragraphs_text = [
         f"Решением {court_name} от {decision_date} г. по делу № {case_number} "

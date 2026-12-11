@@ -3,7 +3,7 @@
 ; Установка — в профиль пользователя, без прав администратора.
 
 #define MyAppName "Арбитрум"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "2.1.1"
 #define MyAppPublisher "YNGVLD11"
 #define MyAppURL "https://github.com/YNGVLD11/Arbitrum"
 #define MyAppExeName "Arbitrum.exe"

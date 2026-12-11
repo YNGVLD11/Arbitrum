@@ -19,9 +19,17 @@ import sys
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+from core.converter import convert_word_to_pdf
 from core.inquiry_generator import TEMPLATES_CONFIG, generate_single_inquiry, detect_region_info, _region_by_id
 from core.logging_setup import get_logger
-from core.paths import build_consent_filename, build_doc_filename, get_debtor_dir, unique_filepath
+from core.paths import (
+    build_consent_filename,
+    build_doc_filename,
+    format_debtor_initials,
+    get_debtor_dir,
+    safe_filename,
+    unique_filepath,
+)
 from core.publications_generator import (
     generate_consent_doc,
     generate_efrsb_doc,
@@ -182,14 +190,29 @@ def build_documents_batch(
                     out_path = unique_filepath(target_dir, fname)
                     generate_consent_doc(pub_debtor, manager_settings, out_path)
                     completed_checklist["consent"] = True
+                    pdf_path = os.path.splitext(out_path)[0] + ".pdf"
+                    try:
+                        convert_word_to_pdf(out_path, pdf_path)
+                        if os.path.exists(pdf_path):
+                            generated_files.append(pdf_path)
+                    except Exception as pdf_exc:  # noqa: BLE001
+                        logger.warning("Не удалось конвертировать согласие АУ в PDF: %s", out_path, exc_info=True)
+                        warnings.append(f"{task['name']} (PDF): не удалось сконвертировать в PDF ({pdf_exc})")
                 elif tid == "pub_kommersant":
-                    fname = build_doc_filename("Заявка Коммерсантъ", debtor_fio, ".docx", date_str=today_str)
+                    fname = safe_filename(f"Заявка_({format_debtor_initials(debtor_fio)}).docx", default="Заявка.docx")
                     out_path = unique_filepath(target_dir, fname)
                     generate_kommersant_doc(pub_debtor, manager_settings, out_path)
                     completed_checklist["kommersant"] = True
+                    pdf_path = os.path.splitext(out_path)[0] + ".pdf"
+                    try:
+                        convert_word_to_pdf(out_path, pdf_path)
+                        if os.path.exists(pdf_path):
+                            generated_files.append(pdf_path)
+                    except Exception as pdf_exc:  # noqa: BLE001
+                        logger.warning("Не удалось конвертировать заявку Коммерсантъ в PDF: %s", out_path, exc_info=True)
+                        warnings.append(f"{task['name']} (PDF): не удалось сконвертировать в PDF ({pdf_exc})")
                 elif tid == "pub_efrsb":
-                    fname = build_doc_filename("Публикация ЕФРСБ", debtor_fio, ".docx", date_str=today_str)
-                    out_path = unique_filepath(target_dir, fname)
+                    out_path = unique_filepath(target_dir, "ЕФРСБ_введение.docx")
                     generate_efrsb_doc(pub_debtor, manager_settings, out_path)
                     completed_checklist["efrsb"] = True
                 else:
